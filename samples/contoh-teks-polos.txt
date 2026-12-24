@@ -1,0 +1,8 @@
+Surat untuk Pembaca
+
+Ini file teks biasa tanpa judul bab. Semua paragraf ditampilkan apa adanya.
+
+Baris baru di dalam paragraf
+tetap dipertahankan sebagai baris baru.
+
+Paragraf terakhir cukup pendek.
