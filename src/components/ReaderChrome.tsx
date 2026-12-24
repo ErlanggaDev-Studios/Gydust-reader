@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
-import type { Settings, Theme } from '../types';
+import { useState, type ReactNode } from 'react';
+import { ArrowLeft, ImageDown, List, X } from 'lucide-react';
+import type { Settings } from '../types';
 
 export function TopBar(props: {
   title: string;
@@ -10,18 +11,14 @@ export function TopBar(props: {
   return (
     <header className="reader-top">
       <button type="button" className="icon-btn" onClick={props.onBack} aria-label="Kembali ke pustaka">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-          <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <ArrowLeft size={22} aria-hidden="true" />
       </button>
       <div className="reader-top-title" title={props.title}>
         {props.title}
       </div>
       {props.onToc ? (
         <button type="button" className="icon-btn" onClick={props.onToc} aria-label="Daftar isi">
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-            <path d="M4 6h16M4 12h16M4 18h10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          </svg>
+          <List size={22} aria-hidden="true" />
         </button>
       ) : (
         <span className="icon-spacer" aria-hidden="true" />
@@ -32,12 +29,6 @@ export function TopBar(props: {
     </header>
   );
 }
-
-const THEME_OPTIONS: { id: Theme; label: string }[] = [
-  { id: 'light', label: 'Terang' },
-  { id: 'sepia', label: 'Sepia' },
-  { id: 'dark', label: 'Gelap' },
-];
 
 export function SettingsSheet(props: {
   open: boolean;
@@ -50,14 +41,36 @@ export function SettingsSheet(props: {
   onBigger: () => void;
   canSmaller: boolean;
   canBigger: boolean;
+  onExportPng?: () => Promise<{ filename: string; count: number } | void> | void;
 }) {
-  const { open, onClose, settings, onChange, sizeTitle, sizeLabel, onSmaller, onBigger, canSmaller, canBigger } = props;
+  const { open, onClose, sizeTitle, sizeLabel, onSmaller, onBigger, canSmaller, canBigger, onExportPng } = props;
+  const [exporting, setExporting] = useState(false);
+  const [exportNote, setExportNote] = useState<string | null>(null);
+
+  const handleExport = async () => {
+    if (!onExportPng || exporting) return;
+    setExporting(true);
+    setExportNote(null);
+    try {
+      const result = await onExportPng();
+      if (result) {
+        setExportNote(result.count > 1 ? `${result.count} halaman disimpan sebagai ${result.filename}` : `${result.filename} tersimpan`);
+      } else {
+        setExportNote('Gambar PNG tersimpan.');
+      }
+    } catch (e) {
+      setExportNote(e instanceof Error ? e.message : 'Gagal mengekspor gambar.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <div className={`sheet-wrap${open ? ' open' : ''}`} aria-hidden={!open}>
       <div className="backdrop" onClick={onClose} />
       <section className="sheet" role="dialog" aria-modal="true" aria-label="Pengaturan tampilan">
         <div className="sheet-handle" aria-hidden="true" />
-        <h2>Tampilan</h2>
+        <h2>Tampilan baca</h2>
         <div className="setting-row">
           <span className="setting-label">{sizeTitle}</span>
           <div className="stepper">
@@ -70,23 +83,20 @@ export function SettingsSheet(props: {
             </button>
           </div>
         </div>
-        <div className="setting-row">
-          <span className="setting-label">Tema</span>
-          <div className="theme-picker" role="group" aria-label="Tema bacaan">
-            {THEME_OPTIONS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={`theme-chip theme-chip-${t.id}${settings.theme === t.id ? ' active' : ''}`}
-                aria-pressed={settings.theme === t.id}
-                onClick={() => onChange({ ...settings, theme: t.id })}
-              >
-                <span className="theme-dot" aria-hidden="true" />
-                {t.label}
-              </button>
-            ))}
+        <p className="sheet-hint">Tema terang, sepia, dan gelap diatur di menu Pengaturan.</p>
+        {onExportPng && (
+          <div className="sheet-export">
+            <button type="button" className="btn btn-secondary btn-wide" onClick={() => void handleExport()} disabled={exporting}>
+              <ImageDown size={18} aria-hidden="true" />
+              {exporting ? 'Menyiapkan PNG…' : 'Ekspor PNG'}
+            </button>
+            {exportNote && (
+              <p className="sheet-export-note" role="status">
+                {exportNote}
+              </p>
+            )}
           </div>
-        </div>
+        )}
         <button type="button" className="sheet-close" onClick={onClose}>
           Selesai
         </button>
@@ -114,7 +124,7 @@ export function TocDrawer(props: {
         <header className="drawer-head">
           <h2>Daftar isi</h2>
           <button type="button" className="icon-btn" onClick={props.onClose} aria-label="Tutup daftar isi">
-            ✕
+            <X size={20} aria-hidden="true" />
           </button>
         </header>
         <nav className="toc-list" aria-label="Bab">

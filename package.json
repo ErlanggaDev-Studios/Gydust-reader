@@ -12,6 +12,7 @@
   "dependencies": {
     "epubjs": "^0.3.93",
     "jszip": "^3.10.2",
+    "lucide-react": "^1.96.0",
     "mammoth": "^1.13.1",
     "marked": "^18.4.4",
     "pdfjs-dist": "^6.5.438",

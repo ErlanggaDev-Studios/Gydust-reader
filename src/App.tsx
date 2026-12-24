@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { BookOpenText, LibraryBig, Link2, Settings as SettingsIcon } from 'lucide-react';
 import Connect from './components/Connect';
 import Library from './components/Library';
 import Reader from './components/Reader';
+import SettingsScreen from './components/Settings';
 import { listBooks, putBook, removeBook } from './db';
 import { errorMessage } from './content';
 import { importFile } from './importer';
 import { clearProgress, getSettings, saveSettings } from './storage';
 import type { Book, Settings } from './types';
 
-type View = { name: 'library' } | { name: 'connect' } | { name: 'reader'; book: Book };
+type View = { name: 'library' | 'connect' | 'settings' } | { name: 'reader'; book: Book };
 type Toast = { kind: 'ok' | 'error'; text: string };
 
 export default function App() {
@@ -89,49 +91,95 @@ export default function App() {
     window.scrollTo(0, 0);
   }, []);
 
+  const go = (name: 'library' | 'connect' | 'settings') => {
+    setView({ name });
+    window.scrollTo(0, 0);
+  };
+
+  const NAV: { key: 'library' | 'connect' | 'settings'; label: string; icon: typeof LibraryBig }[] = [
+    { key: 'library', label: 'Pustaka', icon: LibraryBig },
+    { key: 'connect', label: 'Sambungkan', icon: Link2 },
+    { key: 'settings', label: 'Pengaturan', icon: SettingsIcon },
+  ];
+
   return (
-    <div className="app">
-      {view.name === 'reader' ? (
-        <Reader
-          key={view.book.id}
-          book={view.book}
-          settings={settings}
-          onSettings={updateSettings}
-          onBack={() => setView({ name: 'library' })}
-        />
-      ) : view.name === 'connect' ? (
-        <Connect onImport={handleImport} bookCount={books.length} />
-      ) : (
-        <Library books={books} loading={loading} onImport={handleImport} onOpen={openBook} onDelete={handleDelete} />
+    <div className="app-shell" data-theme={settings.theme}>
+      {view.name !== 'reader' && (
+        <aside className="sidebar" aria-label="Navigasi utama">
+          <button type="button" className="sidebar-brand" onClick={() => go('library')}>
+            <span className="brand-mark" aria-hidden="true">
+              <BookOpenText size={18} />
+            </span>
+            <span className="brand-text">
+              <span className="brand-name">Gydust</span>
+              <span className="brand-tag">Pembaca pendamping</span>
+            </span>
+          </button>
+          <nav className="side-nav">
+            {NAV.map((item) => {
+              const Icon = item.icon;
+              const active = view.name === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`side-item${active ? ' side-item--active' : ''}`}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => go(item.key)}
+                >
+                  <Icon size={18} className="side-icon" aria-hidden="true" />
+                  <span className="side-label">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+          <div className="side-spacer" />
+          <div className="side-card">
+            <p className="side-card-title">Semua terbuka</p>
+            <p className="side-card-text">Tidak ada akun atau server. Buku dan posisi baca tinggal di perangkat ini.</p>
+          </div>
+          <p className="sidebar-foot">Gydust Reader 0.1.0 · lokal-first</p>
+        </aside>
       )}
 
+      <div className="shell-main">
+        {view.name === 'reader' ? (
+          <Reader
+            key={view.book.id}
+            book={view.book}
+            settings={settings}
+            onSettings={updateSettings}
+            onBack={() => setView({ name: 'library' })}
+          />
+        ) : view.name === 'connect' ? (
+          <Connect onImport={handleImport} bookCount={books.length} />
+        ) : view.name === 'settings' ? (
+          <SettingsScreen settings={settings} onSettings={updateSettings} />
+        ) : (
+          <Library books={books} loading={loading} onImport={handleImport} onOpen={openBook} onDelete={handleDelete} />
+        )}
+      </div>
+
       {view.name !== 'reader' && (
-        <nav className="bottom-nav" aria-label="Navigasi utama">
-          <button
-            type="button"
-            className={view.name === 'library' ? 'active' : ''}
-            aria-current={view.name === 'library' ? 'page' : undefined}
-            onClick={() => setView({ name: 'library' })}
-          >
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-              <path d="M4 5.5A1.5 1.5 0 015.5 4H10a2 2 0 012 2v13a1.5 1.5 0 00-1.5-1.5h-5A1.5 1.5 0 014 16V5.5zM20 5.5A1.5 1.5 0 0018.5 4H14a2 2 0 00-2 2v13a1.5 1.5 0 011.5-1.5h5A1.5 1.5 0 0020 16V5.5z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-            </svg>
-            Pustaka
-          </button>
-          <button
-            type="button"
-            className={view.name === 'connect' ? 'active' : ''}
-            aria-current={view.name === 'connect' ? 'page' : undefined}
-            onClick={() => {
-              setView({ name: 'connect' });
-              window.scrollTo(0, 0);
-            }}
-          >
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-              <path d="M10 14a4 4 0 005.66 0l3-3a4 4 0 10-5.66-5.66l-1.2 1.2M14 10a4 4 0 00-5.66 0l-3 3a4 4 0 105.66 5.66l1.2-1.2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-            </svg>
-            Sambungkan
-          </button>
+        <nav className="bottom-nav" aria-label="Navigasi bawah">
+          {NAV.map((item) => {
+            const Icon = item.icon;
+            const active = view.name === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={`bottom-item${active ? ' bottom-item--active' : ''}`}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => go(item.key)}
+              >
+                <span className="bottom-icon-wrap">
+                  <Icon size={20} aria-hidden="true" />
+                </span>
+                <span className="bottom-label">{item.label}</span>
+              </button>
+            );
+          })}
         </nav>
       )}
 
