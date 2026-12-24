@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { exportChapterPng } from '../exportPng';
 import { FONT_MAX, FONT_MIN, FONT_STEP, getProgress, saveProgress } from '../storage';
-import type { Progress, ReaderProps, Settings } from '../types';
+import type { Progress, ReaderProps, Settings, Theme } from '../types';
 import { BottomBar, ReaderError, ReaderLoading, SettingsSheet, TocDrawer, TopBar } from './ReaderChrome';
 
 interface TocItem {
@@ -31,26 +32,43 @@ function chapterOf(items: TocItem[], href: string): number {
   });
 }
 
-function epubTheme(bg: string, fg: string, link: string) {
+const PALETTES: Record<Theme, { bg: string; fg: string; link: string; muted: string }> = {
+  light: { bg: '#f4efe4', fg: '#241f18', link: '#1f6b5a', muted: '#6b5f4f' },
+  sepia: { bg: '#ebdfc9', fg: '#2a2117', link: '#1f6b5a', muted: '#665741' },
+  dark: { bg: '#111615', fg: '#ece7db', link: '#7fc1ae', muted: '#a6b3ac' },
+};
+
+function epubTheme(theme: Theme) {
+  const p = PALETTES[theme];
   return {
     body: {
-      background: bg,
-      color: fg,
-      'font-family': 'Georgia, "Times New Roman", serif',
+      background: p.bg,
+      color: p.fg,
+      'font-family': 'Literata, Georgia, "Times New Roman", serif',
       'line-height': '1.75',
       padding: '10px 4px 48px',
       margin: '0',
     },
-    a: { color: link },
+    a: { color: p.link },
     h1: { 'line-height': '1.25', 'font-size': '1.5em' },
     h2: { 'line-height': '1.3', 'font-size': '1.28em' },
     h3: { 'line-height': '1.35', 'font-size': '1.12em' },
     p: { margin: '0 0 1em' },
-    blockquote: { margin: '1em 0', 'padding-left': '1em', 'border-left': `3px solid ${link}`, opacity: '0.85' },
+    blockquote: { margin: '1em 0', 'padding-left': '1em', 'border-left': `3px solid ${p.link}`, opacity: '0.85' },
     'img,svg,video': { 'max-width': '100%', height: 'auto' },
     'pre,code': { 'white-space': 'pre-wrap', 'word-break': 'break-word' },
     table: { 'max-width': '100%' },
   };
+}
+
+function fontCss(): string {
+  const base = new URL('/fonts/', window.location.origin).href;
+  return `
+    @font-face { font-family: 'Literata'; font-style: normal; font-weight: 400; font-display: swap; src: url('${base}literata-regular.ttf') format('truetype'); }
+    @font-face { font-family: 'Literata'; font-style: italic; font-weight: 400; font-display: swap; src: url('${base}literata-italic.ttf') format('truetype'); }
+    @font-face { font-family: 'Literata'; font-style: normal; font-weight: 700; font-display: swap; src: url('${base}literata-bold.ttf') format('truetype'); }
+    html, body { font-family: 'Literata', Georgia, 'Times New Roman', serif !important; }
+  `;
 }
 
 function applySettings(rendition: any, settings: Settings) {
@@ -69,6 +87,7 @@ export default function EpubReader({ book, settings, onSettings, onBack }: Reade
 
   const hostRef = useRef<HTMLDivElement>(null);
   const renditionRef = useRef<any>(null);
+  const epubBookRef = useRef<any>(null);
   const tocRef = useRef<TocItem[]>([]);
   const currentRef = useRef(0);
   const lastCfi = useRef<string | undefined>(undefined);
@@ -109,6 +128,7 @@ export default function EpubReader({ book, settings, onSettings, onBack }: Reade
         const { default: ePub } = await import('epubjs');
         const buffer = await book.blob.arrayBuffer();
         epubBook = ePub(buffer);
+        epubBookRef.current = epubBook;
         await epubBook.ready;
         if (!alive) return;
 
@@ -122,27 +142,46 @@ export default function EpubReader({ book, settings, onSettings, onBack }: Reade
         const startIdx = savedIdx;
         currentRef.current = startIdx;
         setCurrent(startIdx);
-        setPct(Math.round(((startIdx + 1) / items.length) * 100));
 
         rendition = epubBook.renderTo(hostRef.current!, {
           width: '100%',
           height: '100%',
-          flow: 'scrolled-doc',
+          flow: 'scrolled',
+          manager: 'continuous',
           spread: 'none',
-          manager: 'default',
         });
         renditionRef.current = rendition;
-        rendition.themes.register('light', epubTheme('#fbf7ef', '#2b241d', '#b4532a'));
-        rendition.themes.register('sepia', epubTheme('#f2e5cf', '#43362a', '#9a4a24'));
-        rendition.themes.register('dark', epubTheme('#171513', '#dcd4c8', '#e08a5b'));
+        rendition.themes.register('light', epubTheme('light'));
+        rendition.themes.register('sepia', epubTheme('sepia'));
+        rendition.themes.register('dark', epubTheme('dark'));
         applySettings(rendition, settingsRef.current);
+        rendition.hooks.content.register((contents: any) => {
+          try {
+            const doc = contents.document;
+            const style = doc.createElement('style');
+            style.textContent = fontCss();
+            doc.head.appendChild(style);
+          } catch {
+            /* abaikan */
+          }
+        });
+
+        const containerEl = () => (hostRef.current?.querySelector('.epub-container') as HTMLElement | null) ?? null;
+
+        const ratioOf = (container: HTMLElement): number => {
+          const max = container.scrollHeight - container.clientHeight;
+          if (max <= 1) return 1;
+          if (container.scrollTop <= 0) return 0;
+          if (container.scrollTop >= max - 2) return 1;
+          return Math.min(1, Math.max(0, container.scrollTop / max));
+        };
 
         const onContainerScroll = () => {
-          const container = hostRef.current?.querySelector('.epub-container') as HTMLElement | null;
+          const container = containerEl();
           if (!alive || !container) return;
-          const max = Math.max(1, container.scrollHeight - container.clientHeight);
-          const ratio = Math.min(1, Math.max(0, container.scrollTop / max));
+          const ratio = ratioOf(container);
           scrollRef.current = ratio;
+          setPct(Math.round(ratio * 100));
           scheduleRef.current({ chapter: currentRef.current, ...(lastCfi.current ? { cfi: lastCfi.current } : {}), scroll: ratio });
         };
 
@@ -156,33 +195,52 @@ export default function EpubReader({ book, settings, onSettings, onBack }: Reade
             currentRef.current = idx;
             setCurrent(idx);
           }
-          setPct(Math.round(((currentRef.current + 1) / Math.max(1, tocRef.current.length)) * 100));
+          const container = containerEl();
+          if (container) {
+            const ratio = ratioOf(container);
+            scrollRef.current = ratio;
+            setPct(Math.round(ratio * 100));
+          } else if (typeof start.percentage === 'number' && Number.isFinite(start.percentage)) {
+            setPct(Math.round(Math.min(1, Math.max(0, start.percentage)) * 100));
+          }
           scheduleRef.current({ chapter: currentRef.current, cfi: start.cfi, scroll: scrollRef.current });
         });
 
-        const target = items[startIdx]?.href || undefined;
+        const target = saved?.cfi || items[startIdx]?.href || undefined;
         try {
           await rendition.display(target);
         } catch {
-          await rendition.display();
+          try {
+            await rendition.display(items[startIdx]?.href || undefined);
+          } catch {
+            await rendition.display();
+          }
         }
         // Kontainer baru ada setelah display pertama, jadi pasang listener scroll di sini.
-        const container: HTMLElement | null =
-          (hostRef.current?.querySelector('.epub-container') as HTMLElement | null) ?? rendition.manager?.container ?? null;
+        const container = containerEl() ?? rendition.manager?.container ?? null;
         container?.addEventListener('scroll', onContainerScroll, { passive: true });
         stopScrollListener = () => container?.removeEventListener('scroll', onContainerScroll);
+        if (alive && container) {
+          const ratio = ratioOf(container);
+          scrollRef.current = ratio;
+          setPct(Math.round(ratio * 100));
+        }
         if (alive && savedScroll > 0 && container) {
           const applyScroll = () => {
             if (!alive) return;
             const max = container.scrollHeight - container.clientHeight;
-            if (max > 0) container.scrollTop = savedScroll * max;
+            if (max > 0) {
+              container.scrollTop = savedScroll * max;
+              scrollRef.current = savedScroll;
+              setPct(Math.round(savedScroll * 100));
+            }
           };
           // Layout iframe bisa berubah setelah display, jadi posisi diterapkan ulang beberapa kali.
           applyScroll();
           scrollTimers = [80, 250, 500].map((ms) => window.setTimeout(applyScroll, ms));
         }
         if (alive) setLoading(false);
-      } catch (e) {
+      } catch {
         if (alive) {
           setError('EPUB tidak bisa dibuka. File mungkin rusak atau tidak lengkap.');
           setLoading(false);
@@ -196,6 +254,7 @@ export default function EpubReader({ book, settings, onSettings, onBack }: Reade
       stopScrollListener?.();
       scrollTimers.forEach((t) => window.clearTimeout(t));
       renditionRef.current = null;
+      epubBookRef.current = null;
       try {
         rendition?.destroy();
       } catch {
@@ -226,7 +285,8 @@ export default function EpubReader({ book, settings, onSettings, onBack }: Reade
     const item = items[next];
     if (!rendition || !item?.href) return;
     const target = item.href;
-    const container: HTMLElement | null = rendition.manager?.container ?? hostRef.current?.querySelector('.epub-container') ?? null;
+    const container: HTMLElement | null =
+      rendition.manager?.container ?? hostRef.current?.querySelector('.epub-container') ?? null;
     if (container) container.scrollTop = 0;
     scrollRef.current = 0;
     lastCfi.current = undefined;
@@ -235,10 +295,38 @@ export default function EpubReader({ book, settings, onSettings, onBack }: Reade
     });
     currentRef.current = next;
     setCurrent(next);
-    setPct(Math.round(((next + 1) / items.length) * 100));
+    setPct(0);
     pending.current = { chapter: next, scroll: 0 };
     window.clearTimeout(saveTimer.current);
     flushRef.current();
+  };
+
+  const exportCurrentPng = async () => {
+    const rendition = renditionRef.current;
+    const items = tocRef.current;
+    const idx = currentRef.current;
+    const item = items[idx];
+    const epubBook = epubBookRef.current;
+    let html = '';
+    if (rendition) {
+      const href = item?.href ?? '';
+      const section = href && epubBook?.spine?.get ? epubBook.spine.get(href) : null;
+      const spineIndex = typeof section?.index === 'number' ? section.index : -1;
+      const contents: any[] = rendition.getContents?.() ?? [];
+      const target =
+        contents.find((c) => c.sectionIndex === spineIndex) ??
+        contents.find((c) => c.sectionIndex === currentRef.current) ??
+        contents[0];
+      html = target?.document?.body?.innerHTML ?? '';
+    }
+    if (!html.trim()) throw new Error('Isi bab belum siap diekspor.');
+    return exportChapterPng({
+      bookTitle: book.title,
+      chapterTitle: item?.title ?? 'Bab',
+      html,
+      theme: settings.theme,
+      author: book.author,
+    });
   };
 
   const themeClass = `reader theme-${settings.theme}`;
@@ -283,6 +371,7 @@ export default function EpubReader({ book, settings, onSettings, onBack }: Reade
         onBigger={() => onSettings({ ...settings, fontSize: Math.min(FONT_MAX, settings.fontSize + FONT_STEP) })}
         canSmaller={settings.fontSize > FONT_MIN}
         canBigger={settings.fontSize < FONT_MAX}
+        onExportPng={exportCurrentPng}
       />
     </div>
   );

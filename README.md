@@ -28,14 +28,14 @@ Hasil build ada di folder `dist/`.
 
 | Format | Pembaca | Keterangan |
 | --- | --- | --- |
-| EPUB | epubjs | Tampilan scroll, daftar isi, progres bab dan posisi scroll |
+| EPUB | epubjs | Gulir langsung (continuous scroll), daftar isi, progres bab dan posisi scroll |
 | PDF | pdfjs-dist | Halaman dirender bertahap, navigasi halaman, zoom halaman |
-| DOCX | mammoth | Diubah ke teks, bab dipecah dari heading H1 |
-| HTML | bawaan browser | Tag script dan gaya dibuang, bab dari heading H1 |
-| Markdown | marked | Bab dipecah dari heading H1 |
-| TXT | bawaan browser | Ditampilkan sebagai paragraf |
+| DOCX | mammoth | Diubah ke teks; bab dari H1/H2, termasuk format langsung ekspor Gydust |
+| HTML | bawaan browser | Tag script dan gaya dibuang; bab dari H1/H2 |
+| Markdown | marked | Bab dipecah dari H1/H2 |
+| TXT | bawaan browser | Paragraf dipertahankan; baris judul bab (mis. "Bab 1 ..." atau #) jadi bab |
 
-Fitur pembaca: daftar isi, tombol bab sebelumnya/berikutnya, ukuran huruf, tema Terang/Sepia/Gelap, dan progres baca yang tersimpan otomatis.
+Fitur pembaca: sampul di luar daftar bab, daftar isi, tombol bab sebelumnya/berikutnya, ukuran huruf, ekspor bab ke gambar PNG, tema Terang/Sepia/Gelap di menu Pengaturan, huruf Literata, dan progres baca yang tersimpan otomatis.
 
 ## Struktur folder
 
@@ -74,6 +74,6 @@ Fitur pembaca: daftar isi, tombol bab sebelumnya/berikutnya, ukuran huruf, tema 
 - **Belum ada login Google dan belum ada sinkron sungguhan dengan Gydust.** Layar "Sambungkan ke Gydust" hanya menjelaskan rencana alurnya.
 - Cara sementara memakai buku dari Gydust: ekspor buku sebagai EPUB, PDF, HTML, atau Markdown, lalu impor lewat tombol di layar "Sambungkan" atau "Tambah buku".
 - Buku hanya tersimpan di browser yang dipakai. Menghapus data situs akan menghapus pustaka.
-- Struktur bab untuk DOCX, HTML, MD, dan TXT dipecah dari heading H1 (H2 dipakai bila tidak ada H1).
+- Struktur bab untuk DOCX, HTML, MD, dan TXT dipecah dari heading H1 (H2 dipakai bila tidak ada H1). Bila hanya ada satu H1 di awal diikuti H2 (ekspor Gydust), H1 menjadi sampul dan H2 menjadi bab. Isi sebelum heading pertama menjadi layar sampul di luar daftar bab.
 - Posisi baca EPUB disimpan sebagai bab dan rasio scroll, jadi bisa bergeser sedikit bila ukuran huruf atau lebar layar berubah drastis.
 - Untuk mencoba: jalankan `node scripts/make-samples.mjs`, lalu impor file dari folder `samples/`.

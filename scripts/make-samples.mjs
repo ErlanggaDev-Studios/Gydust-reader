@@ -87,13 +87,21 @@ const filler = Array.from({ length: 10 }, (_, i) =>
 </Relationships>`,
   );
   const p = (text, style) => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ''}<w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+  // Sampul dan bab memakai format langsung (tebal + ukuran), sama seperti ekspor DOCX Gydust.
+  const direct = (text, size, { bold = false, color } = {}) =>
+    `<w:p><w:pPr><w:spacing w:after="120" w:line="300" w:lineRule="auto"/></w:pPr><w:r><w:rPr>${bold ? '<w:b/>' : ''}<w:sz w:val="${size}"/>${color ? `<w:color w:val="${color}"/>` : ''}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
   const body = [
-    p('Bab Satu: Surat Lama', 'Heading1'),
+    direct('Surat Lama', 56, { bold: true }),
+    direct('Putra', 24, { color: '444444' }),
+    direct('Bab Satu: Surat Lama', 40, { bold: true }),
     p('Surat itu ditemukan di laci meja, terlipat rapi dengan tinta yang sudah memudar.'),
     p('Ia membacanya pelan-pelan, kata demi kata, seolah setiap kalimat membuka pintu yang lama terkunci.'),
-    p('Bab Dua: Balasan', 'Heading1'),
+    direct('Bab Dua: Balasan', 40, { bold: true }),
     p('Malamnya ia menulis balasan. Tidak panjang, hanya beberapa baris, tetapi cukup untuk memulai lagi.'),
     p('Ia mengisi amplop, menempel perangko, lalu menitipkannya di kotak pos ujung gang.'),
+    direct('Bab Tiga: Kabar', 40, { bold: true }),
+    p('Beberapa minggu kemudian, sebuah kartu pos datang dari kota yang jauh.'),
+    p('Tulisan tangannya masih sama, dan kalimat terakhirnya hanya berbunyi: sampai jumpa lagi.'),
   ].join('');
   zip.file(
     'word/document.xml',

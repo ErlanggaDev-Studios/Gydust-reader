@@ -1,13 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
-import { errorMessage, loadChapters, type Chapter } from '../content';
+import { ArrowRight } from 'lucide-react';
+import { errorMessage, loadContent, type Chapter } from '../content';
+import { exportChapterPng } from '../exportPng';
 import { FONT_MAX, FONT_MIN, FONT_STEP, getProgress, saveProgress } from '../storage';
 import type { Progress, ReaderProps } from '../types';
 import { BottomBar, ReaderError, ReaderLoading, SettingsSheet, TocDrawer, TopBar } from './ReaderChrome';
 
 export default function FlowReader({ book, settings, onSettings, onBack }: ReaderProps) {
   const [chapters, setChapters] = useState<Chapter[] | null>(null);
+  const [cover, setCover] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // -1 berarti layar sampul (di luar daftar bab).
   const [current, setCurrent] = useState(0);
   const [pct, setPct] = useState(0);
   const [tocOpen, setTocOpen] = useState(false);
@@ -41,15 +45,17 @@ export default function FlowReader({ book, settings, onSettings, onBack }: Reade
     let alive = true;
     (async () => {
       try {
-        const ch = await loadChapters(book);
+        const content = await loadContent(book);
         if (!alive) return;
+        const ch = content.chapters;
         const saved = getProgress(book.id);
-        const start = typeof saved?.chapter === 'number' ? Math.min(Math.max(saved.chapter, 0), ch.length - 1) : 0;
+        const hasSavedChapter = typeof saved?.chapter === 'number' && saved.chapter >= 0;
+        const start = hasSavedChapter ? Math.min(Math.max(saved!.chapter as number, 0), ch.length - 1) : content.cover ? -1 : 0;
         const scroll = typeof saved?.scroll === 'number' ? Math.min(Math.max(saved.scroll, 0), 1) : 0;
-        pendingScroll.current = scroll;
+        pendingScroll.current = start >= 0 ? scroll : 0;
         currentRef.current = start;
+        setCover(content.cover);
         setCurrent(start);
-        setPct(Math.round(((start + scroll) / ch.length) * 100));
         setChapters(ch);
       } catch (e) {
         if (alive) setError(errorMessage(e));
@@ -61,23 +67,42 @@ export default function FlowReader({ book, settings, onSettings, onBack }: Reade
     };
   }, [book]);
 
+  const computeRatio = (el: HTMLElement): number => {
+    const max = el.scrollHeight - el.clientHeight;
+    if (max <= 1) return 1;
+    if (el.scrollTop <= 0) return 0;
+    if (el.scrollTop >= max - 2) return 1;
+    return Math.min(1, Math.max(0, el.scrollTop / max));
+  };
+
+  const pctFor = (index: number, ratio: number, total: number): number => {
+    if (index < 0 || total <= 0) return 0;
+    return Math.round(((index + ratio) / total) * 100);
+  };
+
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !chapters) return;
+    if (current < 0) {
+      el.scrollTop = 0;
+      setPct(0);
+      return;
+    }
     if (pendingScroll.current !== null) {
       el.scrollTop = pendingScroll.current * Math.max(0, el.scrollHeight - el.clientHeight);
       pendingScroll.current = null;
     } else {
       el.scrollTop = 0;
     }
+    setPct(pctFor(current, computeRatio(el), chapters.length));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapters, current]);
 
   const onScroll = () => {
     const el = scrollRef.current;
-    if (!el || !chapters) return;
-    const max = Math.max(1, el.scrollHeight - el.clientHeight);
-    const ratio = Math.min(1, Math.max(0, el.scrollTop / max));
-    setPct(Math.round(((currentRef.current + ratio) / chapters.length) * 100));
+    if (!el || !chapters || currentRef.current < 0) return;
+    const ratio = computeRatio(el);
+    setPct(pctFor(currentRef.current, ratio, chapters.length));
     scheduleRef.current({ chapter: currentRef.current, scroll: ratio });
   };
 
@@ -91,8 +116,8 @@ export default function FlowReader({ book, settings, onSettings, onBack }: Reade
     currentRef.current = next;
     pendingScroll.current = 0;
     setCurrent(next);
-    setPct(Math.round((next / chapters.length) * 100));
-    scheduleRef.current({ chapter: next, scroll: 0 });
+    setPct(pctFor(next, 0, chapters.length));
+    pending.current = { chapter: next, scroll: 0 };
     window.clearTimeout(saveTimer.current);
     flushRef.current();
   };
@@ -114,6 +139,8 @@ export default function FlowReader({ book, settings, onSettings, onBack }: Reade
 
   const themeClass = `reader theme-${settings.theme}`;
   const style = { '--scale': settings.fontSize / 100 } as React.CSSProperties;
+  const onCover = current < 0;
+  const coverHasText = Boolean(cover && cover.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim());
 
   if (error) {
     return (
@@ -137,28 +164,49 @@ export default function FlowReader({ book, settings, onSettings, onBack }: Reade
       ) : (
         <>
           <main className="flow-scroll" ref={scrollRef} onScroll={onScroll}>
-            <article className="flow-content">
-              <p className="chapter-kicker">
-                Bab {current + 1} dari {chapters.length}
-              </p>
-              <h1 className="chapter-title">{chapters[current].title}</h1>
-              <div className="flow-body" onClick={onContentClick} dangerouslySetInnerHTML={{ __html: chapters[current].html }} />
-              {current < chapters.length - 1 && (
-                <button type="button" className="next-chapter-card" onClick={() => goToChapter(current + 1)}>
+            {onCover ? (
+              <article className="flow-content cover-screen">
+                <p className="chapter-kicker">Sampul</p>
+                {cover ? (
+                  <div className="cover-doc" onClick={onContentClick} dangerouslySetInnerHTML={{ __html: cover }} />
+                ) : null}
+                {!coverHasText && (
+                  <>
+                    <h1 className="cover-title">{book.title}</h1>
+                    {book.author ? <p className="cover-author">{book.author}</p> : null}
+                  </>
+                )}
+                <button type="button" className="next-chapter-card cover-start" onClick={() => goToChapter(0)}>
                   <span>Bab berikutnya</span>
-                  <strong>{chapters[current + 1].title}</strong>
+                  <strong>
+                    <ArrowRight size={18} aria-hidden="true" /> {chapters[0].title}
+                  </strong>
                 </button>
-              )}
-              <p className="end-mark" aria-hidden="true">
-                ✦
-              </p>
-            </article>
+              </article>
+            ) : (
+              <article className="flow-content">
+                <p className="chapter-kicker">
+                  Bab {current + 1} dari {chapters.length}
+                </p>
+                <h1 className="chapter-title">{chapters[current].title}</h1>
+                <div className="flow-body" onClick={onContentClick} dangerouslySetInnerHTML={{ __html: chapters[current].html }} />
+                {current < chapters.length - 1 && (
+                  <button type="button" className="next-chapter-card" onClick={() => goToChapter(current + 1)}>
+                    <span>Bab berikutnya</span>
+                    <strong>{chapters[current + 1].title}</strong>
+                  </button>
+                )}
+                <p className="end-mark" aria-hidden="true">
+                  ✦
+                </p>
+              </article>
+            )}
           </main>
           <BottomBar
-            onPrev={current > 0 ? () => goToChapter(current - 1) : undefined}
-            onNext={current < chapters.length - 1 ? () => goToChapter(current + 1) : undefined}
+            onPrev={!onCover && current > 0 ? () => goToChapter(current - 1) : undefined}
+            onNext={onCover ? () => goToChapter(0) : current < chapters.length - 1 ? () => goToChapter(current + 1) : undefined}
             progress={pct}
-            center={`Bab ${current + 1}/${chapters.length}`}
+            center={onCover ? 'Sampul' : `Bab ${current + 1}/${chapters.length}`}
           />
           <TocDrawer
             open={tocOpen}
@@ -180,6 +228,18 @@ export default function FlowReader({ book, settings, onSettings, onBack }: Reade
         onBigger={() => onSettings({ ...settings, fontSize: Math.min(FONT_MAX, settings.fontSize + FONT_STEP) })}
         canSmaller={settings.fontSize > FONT_MIN}
         canBigger={settings.fontSize < FONT_MAX}
+        onExportPng={
+          chapters && !onCover
+            ? () =>
+                exportChapterPng({
+                  bookTitle: book.title,
+                  chapterTitle: chapters[current].title,
+                  html: chapters[current].html,
+                  theme: settings.theme,
+                  author: book.author,
+                })
+            : undefined
+        }
       />
     </div>
   );
