@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.GydustReader" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/gydust_paper</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/gydust_paper</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:colorAccent">@color/gydust_accent</item>
+    </style>
+</resources>
