@@ -1,0 +1,113 @@
+name: Android Release APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0" "platform-tools"
+
+      - name: Check web build
+        run: npm ci && npm run build
+        env:
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || '555058152873-fsbav6jrufm4ekfic2ternn9sqbgcsgd.apps.googleusercontent.com' }}
+
+      - name: Decode release keystore
+        env:
+          READER_KEYSTORE_BASE64: ${{ secrets.READER_KEYSTORE_BASE64 }}
+          READER_STORE_PASSWORD: ${{ secrets.READER_STORE_PASSWORD }}
+          READER_KEY_ALIAS: ${{ secrets.READER_KEY_ALIAS }}
+          READER_KEY_PASSWORD: ${{ secrets.READER_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${READER_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::Secret READER_KEYSTORE_BASE64 belum diisi di repo."
+            exit 1
+          fi
+          if [ -z "${READER_STORE_PASSWORD:-}" ] || [ -z "${READER_KEY_ALIAS:-}" ] || [ -z "${READER_KEY_PASSWORD:-}" ]; then
+            echo "::error::Secret READER_STORE_PASSWORD, READER_KEY_ALIAS, atau READER_KEY_PASSWORD belum diisi."
+            exit 1
+          fi
+          printf '%s' "$READER_KEYSTORE_BASE64" | base64 -d > android/reader-release.p12
+          test -s android/reader-release.p12
+          cat > android/keystore.properties <<EOF
+          storeFile=reader-release.p12
+          storePassword=${READER_STORE_PASSWORD}
+          keyAlias=${READER_KEY_ALIAS}
+          keyPassword=${READER_KEY_PASSWORD}
+          EOF
+          echo "Keystore siap."
+
+      - name: Build release APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        env:
+          READER_KEY_ALIAS: ${{ secrets.READER_KEY_ALIAS }}
+
+      - name: Verify APK signature
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          BT_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT_DIR/apksigner" verify --verbose --print-certs "$APK"
+          ls -lh "$APK"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gydust-reader-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: Gydust Reader v1.0.0
+          body: |
+            Gydust Reader v1.0.0 — pembaca buku Android native (Kotlin + Jetpack Compose).
+
+            Isi rilis:
+            - Impor EPUB, PDF, DOCX, HTML, Markdown, TXT.
+            - Pembaca EPUB gulir, PDF halaman, bab untuk dokumen teks, tema Terang/Sepia/Gelap, font Literata.
+            - Ekspor bab aktif ke PNG atau ZIP.
+            - Tarik backup Gydust dari Google Drive (`drive.appdata`, hanya membaca).
+
+            APK ditandatangani dengan keystore rilis Reader dari secrets repo.
+          files: android/app/build/outputs/apk/release/app-release.apk
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

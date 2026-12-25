@@ -146,6 +146,7 @@ suspend fun importUri(context: Context, uri: Uri, store: ReaderStore): Book = wi
                 if (text.isBlank()) throw ImportException("File teks kosong.")
                 "" to ""
             }
+            BookFormat.GYDUST -> throw ImportException("Format Gydust hanya berasal dari sinkron Google Drive.")
         }
 
         val id = UUID.randomUUID().toString()

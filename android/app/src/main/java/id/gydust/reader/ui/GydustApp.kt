@@ -1,5 +1,8 @@
 package id.gydust.reader.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +25,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,12 +36,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.gydust.reader.data.AppState
 import id.gydust.reader.data.ReaderStore
+import id.gydust.reader.sync.DriveSync
 import id.gydust.reader.ui.theme.LocalGydustColors
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+
+private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivityOrNull()
+    else -> null
+}
 
 private data class NavItem(val key: String, val label: String, val icon: ImageVector)
 
@@ -47,11 +63,23 @@ private val NAV_ITEMS = listOf(
 )
 
 @Composable
-fun GydustApp(store: ReaderStore, state: AppState) {
+fun GydustApp(store: ReaderStore, state: AppState, driveSync: DriveSync) {
     val colors = LocalGydustColors.current
     val compact = LocalConfiguration.current.screenWidthDp < 840
     var route by rememberSaveable { mutableStateOf("library") }
     var readerBookId by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
+    val activity = context.findActivityOrNull()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(Unit) { driveSync.silentPull(activity) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) driveSync.silentPull(activity)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     BackHandler(enabled = route != "library") { route = "library" }
 
@@ -66,7 +94,13 @@ fun GydustApp(store: ReaderStore, state: AppState) {
                     onBack = { route = "library" },
                 )
             } else {
-                route = "library"
+                LibraryScreen(
+                    books = state.books,
+                    store = store,
+                    onOpenBook = { selected ->
+                        readerBookId = selected.id
+                    },
+                )
             }
         } else {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -76,7 +110,7 @@ fun GydustApp(store: ReaderStore, state: AppState) {
                     }
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         when (route) {
-                            "connect" -> ConnectScreen()
+                            "connect" -> ConnectScreen(driveSync = driveSync, bookCount = state.books.size)
                             "settings" -> SettingsScreen(
                                 settings = state.settings,
                                 onSettings = { store.updateSettings(it) },
@@ -177,7 +211,7 @@ private fun Sidebar(route: String, onNavigate: (String) -> Unit) {
         ) {
             Text("Semua terbuka", color = colors.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Text(
-                "Tidak ada akun atau server. Buku dan posisi baca tinggal di perangkat ini.",
+                "Buku dan posisi baca tinggal di perangkat ini. Sambungkan Google Drive untuk menarik backup Gydust.",
                 color = colors.muted,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,

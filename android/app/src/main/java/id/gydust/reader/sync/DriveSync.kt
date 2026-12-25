@@ -1,0 +1,336 @@
+package id.gydust.reader.sync
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.IntentSender
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import id.gydust.reader.data.ImportException
+import id.gydust.reader.data.ReaderStore
+import id.gydust.reader.data.applyGydustBackup
+import id.gydust.reader.data.parseGydustBackup
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class DriveSyncState(
+    val signedIn: Boolean = false,
+    val busy: Boolean = false,
+    val lastSyncAt: Long = 0L,
+    val lastMessage: String = "",
+    val lastError: String = "",
+    val bookCount: Int = 0,
+)
+
+object DriveAuth {
+    const val SCOPE = "https://www.googleapis.com/auth/drive.appdata"
+    const val WEB_CLIENT_ID = "555058152873-fsbav6jrufm4ekfic2ternn9sqbgcsgd.apps.googleusercontent.com"
+    const val FILE_NAME = "libratamentum.json"
+
+    fun request(): AuthorizationRequest =
+        AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(Scope(SCOPE)))
+            .build()
+}
+
+class DriveSync(private val context: Context, private val store: ReaderStore) {
+    private val prefs = context.getSharedPreferences("gydust-reader-drive", Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val _state = MutableStateFlow(
+        DriveSyncState(
+            signedIn = prefs.getBoolean("signedIn", false),
+            lastSyncAt = prefs.getLong("lastSyncAt", 0L),
+            lastMessage = prefs.getString("lastMessage", "").orEmpty(),
+            bookCount = prefs.getInt("bookCount", 0),
+        )
+    )
+    val state: StateFlow<DriveSyncState> = _state.asStateFlow()
+
+    fun isSignedIn(): Boolean = prefs.getBoolean("signedIn", false)
+
+    fun reportError(message: String) {
+        setStatus(error = message, busy = false)
+    }
+
+    private fun tokenOrNull(): String? {
+        val token = prefs.getString("token", "").orEmpty()
+        val expiresAt = prefs.getLong("tokenExpiresAt", 0L)
+        return token.takeIf { it.isNotBlank() && expiresAt > System.currentTimeMillis() + 30_000 }
+    }
+
+    private fun saveToken(token: String) {
+        prefs.edit()
+            .putBoolean("signedIn", true)
+            .putString("token", token)
+            .putLong("tokenExpiresAt", System.currentTimeMillis() + 50 * 60 * 1000L)
+            .apply()
+        _state.value = _state.value.copy(signedIn = true, lastError = "")
+    }
+
+    private fun setStatus(message: String = _state.value.lastMessage, error: String = "", busy: Boolean = false) {
+        _state.value = _state.value.copy(busy = busy, lastMessage = message, lastError = error)
+        prefs.edit().putString("lastMessage", message).apply()
+    }
+
+    /** Dipanggil setelah login Credential Manager berhasil atau token dari Authorization API diterima. */
+    fun acceptTokenAndSync(token: String) {
+        saveToken(token)
+        scope.launch { syncWithToken(token) }
+    }
+
+    /** Minta izin Google Drive. Bila perlu persetujuan pengguna, kembalikan pendingIntent lewat onResolution. */
+    fun requestAuthorization(
+        activity: Activity,
+        onResolution: (IntentSender) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        Identity.getAuthorizationClient(activity)
+            .authorize(DriveAuth.request())
+            .addOnSuccessListener { result ->
+                if (result.hasResolution()) {
+                    val pending = result.pendingIntent
+                    if (pending != null) {
+                        setStatus(message = "Menunggu izin Google Drive…")
+                        onResolution(pending.intentSender)
+                    } else {
+                        onError("Google Drive tidak memberi jendela izin.")
+                    }
+                } else {
+                    val token = result.accessToken
+                    if (!token.isNullOrBlank()) acceptTokenAndSync(token)
+                    else onError("Google tidak memberi token akses. Coba masuk ulang.")
+                }
+            }
+            .addOnFailureListener { e ->
+                onError(e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Izin Google Drive gagal.")
+            }
+    }
+
+    /** Baca hasil jendela izin Google Drive (ActivityResult). */
+    fun handleAuthorizationResult(activity: Activity, data: Intent?): String? {
+        if (data == null) return "Izin Google Drive dibatalkan."
+        return try {
+            val result = Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(data)
+            val token = result.accessToken
+            if (token.isNullOrBlank()) {
+                val msg = "Google tidak memberi token akses. Coba masuk ulang."
+                setStatus(error = msg)
+                msg
+            } else {
+                acceptTokenAndSync(token)
+                null
+            }
+        } catch (e: Throwable) {
+            val msg = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Izin Google Drive gagal."
+            setStatus(error = msg)
+            msg
+        }
+    }
+
+    /** Tombol "Sinkronkan sekarang". Token masih berlaku dipakai langsung; bila tidak, minta izin ulang. */
+    fun syncNow(
+        activity: Activity,
+        onResolution: (IntentSender) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        if (!isSignedIn()) {
+            onError("Masuk dengan Google dulu untuk menarik backup.")
+            return
+        }
+        val token = tokenOrNull()
+        if (token != null) {
+            scope.launch { syncWithToken(token) }
+        } else {
+            requestAuthorization(activity, onResolution, onError)
+        }
+    }
+
+    /** Tarik otomatis tanpa jendela izin. Bila sesi habis, hanya pasang status pasif. */
+    fun silentPull(activity: Activity?) {
+        if (!isSignedIn()) return
+        if (_state.value.busy) return
+        val token = tokenOrNull()
+        if (token != null) {
+            scope.launch { syncWithToken(token) }
+            return
+        }
+        if (activity == null) {
+            setStatus(message = "Sesi Google habis, tekan Masuk ulang.", error = "")
+            return
+        }
+        Identity.getAuthorizationClient(activity)
+            .authorize(DriveAuth.request())
+            .addOnSuccessListener { result ->
+                if (result.hasResolution()) {
+                    setStatus(message = "Sesi Google habis, tekan Masuk ulang.", error = "")
+                } else {
+                    val fresh = result.accessToken
+                    if (!fresh.isNullOrBlank()) {
+                        saveToken(fresh)
+                        scope.launch { syncWithToken(fresh) }
+                    } else {
+                        setStatus(message = "Sesi Google habis, tekan Masuk ulang.", error = "")
+                    }
+                }
+            }
+            .addOnFailureListener {
+                setStatus(message = "Sesi Google habis, tekan Masuk ulang.", error = "")
+            }
+    }
+
+    fun disconnect() {
+        prefs.edit()
+            .putBoolean("signedIn", false)
+            .remove("token")
+            .putLong("tokenExpiresAt", 0L)
+            .remove("lastAppliedDocId")
+            .apply()
+        _state.value = _state.value.copy(
+            signedIn = false,
+            busy = false,
+            lastError = "",
+            lastMessage = "Akun diputuskan di perangkat ini.",
+        )
+    }
+
+    private suspend fun syncWithToken(token: String) {
+        if (_state.value.busy) return
+        _state.value = _state.value.copy(busy = true, lastError = "", lastMessage = "Menyinkronkan…")
+        try {
+            val outcome = withContext(Dispatchers.IO) { pullAndApply(token) }
+            val now = System.currentTimeMillis()
+            prefs.edit()
+                .putLong("lastSyncAt", now)
+                .putInt("bookCount", outcome.bookCount)
+                .putString("lastMessage", outcome.message)
+                .apply()
+            if (outcome.lastDocId != null) {
+                prefs.edit().putString("lastAppliedDocId", outcome.lastDocId).apply()
+            }
+            _state.value = _state.value.copy(
+                busy = false,
+                signedIn = true,
+                lastSyncAt = now,
+                lastMessage = outcome.message,
+                lastError = "",
+                bookCount = outcome.bookCount,
+            )
+        } catch (e: Throwable) {
+            val message = friendlyMessage(e)
+            _state.value = _state.value.copy(busy = false, lastError = message)
+            prefs.edit().putString("lastMessage", "").apply()
+            if (message.contains("Sesi Google habis")) {
+                prefs.edit().remove("token").putLong("tokenExpiresAt", 0L).apply()
+            }
+        }
+    }
+
+    private data class PullOutcome(
+        val bookCount: Int,
+        val message: String,
+        val lastDocId: String?,
+    )
+
+    private fun friendlyMessage(e: Throwable): String = when (e) {
+        is ImportException -> e.message ?: "Backup Gydust tidak bisa dibaca."
+        is DriveHttpException -> when (e.code) {
+            401 -> "Sesi Google habis, tekan Masuk ulang."
+            403 -> "Akses Google Drive ditolak. Pastikan scope drive.appdata diizinkan."
+            404 -> "Backup Gydust tidak ditemukan di Google Drive."
+            else -> "Google Drive menolak permintaan (${e.code}). ${e.detail}".trim()
+        }
+        is SocketTimeoutException -> "Google Drive tidak menjawab. Periksa internet lalu coba lagi."
+        is IOException -> "Tidak bisa terhubung ke Google Drive. Periksa internet lalu coba lagi."
+        else -> e.message?.takeIf { it.isNotBlank() } ?: "Sinkronisasi gagal."
+    }
+
+    private fun pullAndApply(token: String): PullOutcome {
+        val id = findFileId(token)
+            ?: return PullOutcome(0, "Belum ada backup Gydust di Google Drive akun ini.", null)
+        val text = downloadFile(token, id)
+        val data = parseGydustBackup(text)
+        val scopeStore = store
+        val oldDoc = prefs.getString("lastAppliedDocId", null)
+        val result = applyGydustBackup(scopeStore, data, oldDoc)
+        val message = when {
+            result.bookCount == 0 -> "Backup Gydust belum berisi buku."
+            result.importedProgressBook != null -> "Tersinkron. ${result.bookCount} buku tersedia; posisi baca terakhir ikut dipulihkan."
+            else -> "Tersinkron. ${result.bookCount} buku tersedia di Pustaka."
+        }
+        return PullOutcome(result.bookCount, message, data.lastDocId)
+    }
+
+    private fun findFileId(token: String): String? {
+        val q = URLEncoder.encode("name='${DriveAuth.FILE_NAME}' and trashed=false", "UTF-8")
+        val fields = URLEncoder.encode("files(id,modifiedTime)", "UTF-8")
+        val order = URLEncoder.encode("modifiedTime desc", "UTF-8")
+        val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=$q&fields=$fields&orderBy=$order&pageSize=20"
+        val body = httpGet(token, url)
+        val root = json.parseToJsonElement(body).jsonObject
+        val files = root["files"] as? JsonArray ?: return null
+        for (item in files) {
+            val obj = item.jsonObject
+            val id = obj["id"]?.jsonPrimitive?.content
+            if (!id.isNullOrBlank()) return id
+        }
+        return null
+    }
+
+    private fun downloadFile(token: String, id: String): String {
+        return httpGet(token, "https://www.googleapis.com/drive/v3/files/$id?alt=media")
+    }
+
+    private class DriveHttpException(val code: Int, val detail: String) : IOException("HTTP $code")
+
+    private fun httpGet(token: String, url: String): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 20_000
+            readTimeout = 45_000
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val code = conn.responseCode
+            if (code == 401 || code == 403) throw DriveHttpException(code, "")
+            if (code !in 200..299) {
+                val errText = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() }.getOrDefault("")
+                val detail = runCatching {
+                    json.parseToJsonElement(errText).jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content.orEmpty()
+                }.getOrDefault("")
+                throw DriveHttpException(code, detail)
+            }
+            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
+
+fun formatSyncTime(millis: Long): String {
+    if (millis <= 0L) return "Belum pernah"
+    return SimpleDateFormat("d MMM yyyy, HH.mm", Locale("id", "ID")).format(Date(millis))
+}

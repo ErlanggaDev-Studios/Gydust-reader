@@ -1,4 +1,4 @@
-export type BookFormat = 'epub' | 'pdf' | 'docx' | 'html' | 'md' | 'txt';
+export type BookFormat = 'epub' | 'pdf' | 'docx' | 'html' | 'md' | 'txt' | 'gydust';
 
 export type Theme = 'light' | 'sepia' | 'dark';
 
@@ -39,6 +39,7 @@ export const FORMAT_LABEL: Record<BookFormat, string> = {
   html: 'HTML',
   md: 'Markdown',
   txt: 'TXT',
+  gydust: 'Gydust',
 };
 
 export const ACCEPT_ATTR = '.epub,.pdf,.docx,.html,.htm,.md,.markdown,.txt,text/plain,text/html,text/markdown';
