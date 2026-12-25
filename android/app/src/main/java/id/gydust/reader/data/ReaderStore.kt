@@ -27,7 +27,12 @@ class ReaderStore(private val context: Context) {
             .filter { bookFile(it).isFile }
             .sortedByDescending { it.addedAt }
         val settings = runCatching { json.decodeFromString<Settings>(settingsFile.readText()) }.getOrDefault(Settings())
-            .let { it.copy(fontSize = it.fontSize.coerceIn(FONT_MIN, FONT_MAX)) }
+            .let {
+                it.copy(
+                    fontSize = it.fontSize.coerceIn(FONT_MIN, FONT_MAX),
+                    fontFamily = FontCatalog.byKey(it.fontFamily).key,
+                )
+            }
         progressMap = runCatching { json.decodeFromString<Map<String, Progress>>(progressFile.readText()) }.getOrDefault(emptyMap())
         _state.value = AppState(books = books, settings = settings)
     }
@@ -67,7 +72,10 @@ class ReaderStore(private val context: Context) {
 
     @Synchronized
     fun updateSettings(next: Settings) {
-        val safe = next.copy(fontSize = next.fontSize.coerceIn(FONT_MIN, FONT_MAX))
+        val safe = next.copy(
+            fontSize = next.fontSize.coerceIn(FONT_MIN, FONT_MAX),
+            fontFamily = FontCatalog.byKey(next.fontFamily).key,
+        )
         _state.value = _state.value.copy(settings = safe)
         writeAtomic(settingsFile, json.encodeToString(safe))
     }

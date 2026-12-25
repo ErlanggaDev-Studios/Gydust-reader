@@ -3,6 +3,7 @@ package id.gydust.reader.ui
 import id.gydust.reader.data.Book
 import id.gydust.reader.data.Chapter
 import id.gydust.reader.data.EpubDocument
+import id.gydust.reader.data.FontCatalog
 import id.gydust.reader.data.Settings
 import id.gydust.reader.data.Theme
 import id.gydust.reader.data.escapeHtml
@@ -26,22 +27,27 @@ private fun baseCss(settings: Settings): String {
     val p = webPalette(settings.theme)
     val scale = settings.fontSize / 100.0
     val bodySize = 18.0 * scale
+    val font = FontCatalog.byKey(settings.fontFamily)
+    val fontFaces = buildString {
+        appendLine("        @font-face { font-family: ${font.cssFamily}; font-style: normal; font-weight: 400; src: url('${font.regularFile()}') format('truetype'); }")
+        if (font.hasBold) appendLine("        @font-face { font-family: ${font.cssFamily}; font-style: normal; font-weight: 700; src: url('${font.boldFile()}') format('truetype'); }")
+        if (font.hasItalic) appendLine("        @font-face { font-family: ${font.cssFamily}; font-style: italic; font-weight: 400; src: url('${font.italicFile()}') format('truetype'); }")
+    }.trimEnd()
+    val fontStack = "${font.cssFamily}, Georgia, 'Times New Roman', serif"
     return """
-        @font-face { font-family: 'Literata'; font-style: normal; font-weight: 400; src: url('fonts/literata-regular.ttf') format('truetype'); }
-        @font-face { font-family: 'Literata'; font-style: italic; font-weight: 400; src: url('fonts/literata-italic.ttf') format('truetype'); }
-        @font-face { font-family: 'Literata'; font-style: normal; font-weight: 700; src: url('fonts/literata-bold.ttf') format('truetype'); }
+        $fontFaces
         :root { color-scheme: ${if (p.bg == "#111615") "dark" else "light"}; }
         html { -webkit-text-size-adjust: 100%; background: ${p.bg}; }
         body {
           margin: 0; background: ${p.bg}; color: ${p.fg};
-          font-family: 'Literata', Georgia, 'Times New Roman', serif;
+          font-family: $fontStack;
           font-size: ${"%.2f".format(java.util.Locale.US, bodySize)}px; line-height: 1.78;
           padding: 18px 20px 52px; word-wrap: break-word; overflow-wrap: break-word;
         }
         .wrap { max-width: 720px; margin: 0 auto; }
         .chapter-kicker { text-transform: uppercase; letter-spacing: .12em; font-size: 11px; font-weight: 700; color: ${p.accent}; margin: 0 0 6px; }
-        h1.chapter-title, .cover-title { font-family: 'Literata', Georgia, serif; font-size: ${"%.2f".format(java.util.Locale.US, 28.0 * scale)}px; line-height: 1.2; letter-spacing: -0.01em; margin: 0 0 .9em; font-weight: 700; color: ${p.fg}; }
-        h1, h2, h3, h4 { font-family: 'Literata', Georgia, serif; line-height: 1.28; color: ${p.fg}; margin: 1.35em 0 .55em; }
+        h1.chapter-title, .cover-title { font-family: $fontStack; font-size: ${"%.2f".format(java.util.Locale.US, 28.0 * scale)}px; line-height: 1.2; letter-spacing: -0.01em; margin: 0 0 .9em; font-weight: 700; color: ${p.fg}; }
+        h1, h2, h3, h4 { font-family: $fontStack; line-height: 1.28; color: ${p.fg}; margin: 1.35em 0 .55em; }
         h1 { font-size: 1.5em; } h2 { font-size: 1.3em; } h3 { font-size: 1.14em; } h4 { font-size: 1.02em; }
         p { margin: 0 0 1em; }
         a { color: ${p.accent}; text-decoration-thickness: 1px; text-underline-offset: 2px; }
@@ -67,7 +73,7 @@ private fun baseCss(settings: Settings): String {
           font-family: -apple-system, 'Segoe UI', Roboto, sans-serif;
         }
         .cover-start span { font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: ${p.muted}; }
-        .cover-start strong { font-family: 'Literata', Georgia, serif; font-size: 17px; line-height: 1.35; }
+        .cover-start strong { font-family: $fontStack; font-size: 17px; line-height: 1.35; }
         .gd-chapter { padding-bottom: 28px; scroll-margin-top: 8px; }
         .gd-chapter + .gd-chapter { border-top: 1px solid ${p.border}; padding-top: 26px; }
     """.trimIndent()

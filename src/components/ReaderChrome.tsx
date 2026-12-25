@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowLeft, ImageDown, List, X } from 'lucide-react';
 import type { Settings } from '../types';
+import FontPicker from './FontPicker';
 
 export function TopBar(props: {
   title: string;
@@ -82,6 +83,10 @@ export function SettingsSheet(props: {
               A+
             </button>
           </div>
+        </div>
+        <div className="sheet-fonts">
+          <span className="setting-label">Huruf bacaan</span>
+          <FontPicker compact value={props.settings.fontFamily} onChange={(fontFamily) => props.onChange({ ...props.settings, fontFamily })} />
         </div>
         <p className="sheet-hint">Tema terang, sepia, dan gelap diatur di menu Pengaturan.</p>
         {onExportPng && (
