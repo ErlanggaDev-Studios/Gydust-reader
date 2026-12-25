@@ -266,6 +266,8 @@ private fun StepText(text: String, enabled: Boolean, onClick: () -> Unit) {
         color = if (enabled) colors.text else colors.muted.copy(alpha = 0.4f),
         fontSize = 13.sp,
         fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
         modifier = Modifier
             .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onClick)

@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.gydust.reader.BuildConfig
 import id.gydust.reader.data.AppState
 import id.gydust.reader.data.ReaderStore
 import id.gydust.reader.sync.DriveSync
@@ -219,7 +220,7 @@ private fun Sidebar(route: String, onNavigate: (String) -> Unit) {
             )
         }
         Text(
-            "Gydust Reader 1.0.0 · lokal-first",
+            "Gydust Reader ${BuildConfig.VERSION_NAME} · lokal-first",
             color = colors.muted.copy(alpha = 0.8f),
             fontSize = 11.sp,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
