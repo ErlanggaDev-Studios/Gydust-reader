@@ -19,6 +19,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Read app version
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION_NAME=$(sed -n 's/^[[:space:]]*versionName = "\(.*\)"/\1/p' android/app/build.gradle.kts | head -1)
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::versionName tidak ditemukan di android/app/build.gradle.kts"
+            exit 1
+          fi
+          echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "Rilis: v$VERSION_NAME"
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -112,10 +125,11 @@ jobs:
       - name: Attach APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: Gydust Reader v1.2.0
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: main
+          name: Gydust Reader ${{ steps.version.outputs.tag }}
           body: |
-            Gydust Reader v1.2.0 — pembaca buku Android native (Kotlin + Jetpack Compose).
+            Gydust Reader ${{ steps.version.outputs.tag }} — pembaca buku Android native (Kotlin + Jetpack Compose).
 
             Isi rilis:
             - Impor EPUB, PDF, DOCX, HTML, Markdown, TXT.
