@@ -315,12 +315,13 @@ export function parseGydustBackup(rawText: string): GydustData {
     throw new DriveError('Berkas di Google Drive bukan backup Gydust yang valid.');
   }
   const root = asObject(parsed);
-  if (!Array.isArray(root.chapters) || !Array.isArray(root.books)) {
+  if (!Array.isArray(root.chapters) && !Array.isArray(root.books)) {
     throw new DriveError('Berkas di Google Drive bukan backup Gydust yang valid.');
   }
-  const schema = asNumber(root.schema);
-  if (schema < 1 || schema > 2) {
-    throw new DriveError('Backup ini berasal dari versi Gydust yang lebih baru. Perbarui Gydust dulu.');
+  // Terima backup dari versi Gydust yang lebih baru: schema boleh berapa pun selama >= 1.
+  // Field yang dikenal dibaca, field asing diabaikan. Hanya tolak kalau benar-benar rusak.
+  if (root.schema !== undefined && root.schema !== null && asNumber(root.schema) < 1) {
+    throw new DriveError('Berkas di Google Drive bukan backup Gydust yang valid.');
   }
   const books = asArray(root.books)
     .map(asObject)

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentSender
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
 import id.gydust.reader.data.ImportException
 import id.gydust.reader.data.ReaderStore
@@ -95,17 +96,45 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
         prefs.edit().putString("lastMessage", message).apply()
     }
 
-    /** Dipanggil setelah login Credential Manager berhasil atau token dari Authorization API diterima. */
+    /** Dipanggil setelah token dari Authorization API diterima. */
     fun acceptTokenAndSync(token: String) {
         saveToken(token)
         scope.launch { syncWithToken(token) }
     }
 
-    /** Minta izin Google Drive. Bila perlu persetujuan pengguna, kembalikan pendingIntent lewat onResolution. */
+    private fun missingAccessMessage(): String =
+        "Akun Google ini tidak memberi izin akses Google Drive. Coba akun lain atau izinkan akses saat diminta."
+
+    /** Pesan jelas untuk kegagalan Google Authorization API. */
+    private fun authErrorMessage(e: Throwable): String {
+        val code = (e as? ApiException)?.statusCode
+        val raw = e.localizedMessage.orEmpty()
+        return when {
+            code == 16 || raw.contains("canceled", true) || raw.contains("cancelled", true) -> "Izin Google Drive dibatalkan."
+            code == 4 || raw.contains("SIGN_IN_REQUIRED", true) || raw.contains("No credentials", true) ||
+                raw.contains("no accounts", true) ->
+                "Belum ada akun Google yang bisa dipakai di perangkat ini. Tambahkan akun Google di Setelan HP, lalu coba lagi."
+            code == 7 || code == 15 || raw.contains("NETWORK_ERROR", true) || raw.contains("timeout", true) ->
+                "Tidak bisa terhubung ke Google. Periksa internet lalu coba lagi."
+            code == 1 || code == 2 || code == 3 -> "Layanan Google Play Services tidak tersedia atau perlu diperbarui."
+            code == 10 || raw.contains("DEVELOPER_ERROR", true) || raw.contains("28444") ->
+                "Konfigurasi Google Cloud belum cocok (client ID Android dan SHA-1). Hubungi Putra."
+            code == 8 || code == 13 || code == 14 || code == 17 ->
+                "Layanan Google sedang bermasalah. Coba lagi beberapa saat."
+            raw.isNotBlank() -> "Izin Google Drive gagal: $raw"
+            else -> "Izin Google Drive gagal. Coba lagi."
+        }
+    }
+
+    /**
+     * Minta izin Google Drive langsung lewat Authorization API (tanpa Credential Manager / ID token).
+     * Bila perlu persetujuan pengguna, kembalikan pendingIntent lewat onResolution.
+     */
     fun requestAuthorization(
         activity: Activity,
         onResolution: (IntentSender) -> Unit,
         onError: (String) -> Unit,
+        onAuthorized: () -> Unit = {},
     ) {
         Identity.getAuthorizationClient(activity)
             .authorize(DriveAuth.request())
@@ -116,16 +145,20 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                         setStatus(message = "Menunggu izin Google Drive…")
                         onResolution(pending.intentSender)
                     } else {
-                        onError("Google Drive tidak memberi jendela izin.")
+                        onError("Google Drive tidak memberi jendela izin. Coba lagi.")
                     }
                 } else {
                     val token = result.accessToken
-                    if (!token.isNullOrBlank()) acceptTokenAndSync(token)
-                    else onError("Google tidak memberi token akses. Coba masuk ulang.")
+                    if (!token.isNullOrBlank()) {
+                        onAuthorized()
+                        acceptTokenAndSync(token)
+                    } else {
+                        onError(missingAccessMessage())
+                    }
                 }
             }
             .addOnFailureListener { e ->
-                onError(e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Izin Google Drive gagal.")
+                onError(authErrorMessage(e))
             }
     }
 
@@ -136,7 +169,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
             val result = Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(data)
             val token = result.accessToken
             if (token.isNullOrBlank()) {
-                val msg = "Google tidak memberi token akses. Coba masuk ulang."
+                val msg = missingAccessMessage()
                 setStatus(error = msg)
                 msg
             } else {
@@ -144,7 +177,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                 null
             }
         } catch (e: Throwable) {
-            val msg = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Izin Google Drive gagal."
+            val msg = authErrorMessage(e)
             setStatus(error = msg)
             msg
         }
