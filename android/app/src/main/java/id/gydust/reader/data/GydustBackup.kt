@@ -1,0 +1,279 @@
+package id.gydust.reader.data
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.Locale
+
+@Serializable
+data class GydustSpanDto(
+    val start: Int = 0,
+    val end: Int = 0,
+    val style: String = "",
+)
+
+@Serializable
+data class GydustBookDto(
+    val id: String = "",
+    val title: String = "",
+    val author: String = "",
+    val createdAt: Long = 0,
+    val updatedAt: Long = 0,
+    val deletedAt: Long? = null,
+)
+
+@Serializable
+data class GydustChapterDto(
+    val id: String = "",
+    val bookId: String = "",
+    val title: String = "",
+    val body: String = "",
+    val spans: List<GydustSpanDto> = emptyList(),
+    val order: Int = 0,
+    val createdAt: Long = 0,
+    val updatedAt: Long = 0,
+    val deletedAt: Long? = null,
+)
+
+@Serializable
+data class GydustProfileDto(val penName: String = "")
+
+@Serializable
+data class GydustSettingsDto(
+    val lastDocId: String? = null,
+    val profile: GydustProfileDto = GydustProfileDto(),
+)
+
+@Serializable
+data class GydustBackupDto(
+    val schema: Int = 1,
+    val books: List<GydustBookDto> = emptyList(),
+    val chapters: List<GydustChapterDto> = emptyList(),
+    val settings: GydustSettingsDto = GydustSettingsDto(),
+)
+
+data class GydustData(
+    val books: List<GydustBookDto>,
+    val chapters: List<GydustChapterDto>,
+    val lastDocId: String?,
+    val penName: String,
+)
+
+data class GydustApplyResult(
+    val bookCount: Int,
+    val chapterCount: Int,
+    val importedProgressBook: String?,
+    val importedProgressChapter: Int?,
+    val removedCount: Int,
+)
+
+private val gydustJson = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
+
+fun parseGydustBackup(raw: String): GydustData {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) throw ImportException("Berkas backup Gydust kosong.")
+    val dto = try {
+        gydustJson.decodeFromString<GydustBackupDto>(trimmed)
+    } catch (_: Throwable) {
+        throw ImportException("Berkas di Google Drive bukan backup Gydust yang valid.")
+    }
+    if (dto.schema < 1 || dto.schema > 2) {
+        throw ImportException("Backup ini berasal dari versi Gydust yang lebih baru. Perbarui Gydust dulu.")
+    }
+    val books = dto.books.filter { it.id.isNotBlank() && it.deletedAt == null }
+    val bookIds = books.map { it.id }.toSet()
+    val chapters = dto.chapters
+        .filter { it.id.isNotBlank() && it.bookId in bookIds && it.deletedAt == null }
+        .sortedWith(compareBy<GydustChapterDto> { it.order }.thenBy { it.createdAt })
+    return GydustData(
+        books = books,
+        chapters = chapters,
+        lastDocId = dto.settings.lastDocId?.takeIf { it.isNotBlank() },
+        penName = dto.settings.profile.penName.trim(),
+    )
+}
+
+private fun renderInline(text: String, startOffset: Int, bold: BooleanArray, italic: BooleanArray, code: BooleanArray): String {
+    if (text.isEmpty()) return ""
+    val out = StringBuilder()
+    var i = 0
+    while (i < text.length) {
+        val b = bold.getOrElse(startOffset + i) { false }
+        val it = italic.getOrElse(startOffset + i) { false }
+        val c = code.getOrElse(startOffset + i) { false }
+        var j = i + 1
+        while (j < text.length &&
+            bold.getOrElse(startOffset + j) { false } == b &&
+            italic.getOrElse(startOffset + j) { false } == it &&
+            code.getOrElse(startOffset + j) { false } == c
+        ) j++
+        var segment = escapeHtml(text.substring(i, j))
+        if (c) segment = "<code>$segment</code>"
+        if (it) segment = "<em>$segment</em>"
+        if (b) segment = "<strong>$segment</strong>"
+        out.append(segment)
+        i = j
+    }
+    return out.toString()
+}
+
+/** Ubah bab Gydust (teks polos + spans) menjadi HTML; heading memakai h3 agar tidak memicu pemecah bab. */
+fun gydustChapterHtml(chapter: GydustChapterDto): String {
+    val body = chapter.body
+    val n = body.length
+    val bold = BooleanArray(n)
+    val italic = BooleanArray(n)
+    val code = BooleanArray(n)
+    val blockStyles = arrayOfNulls<String>(n)
+    for (span in chapter.spans) {
+        val from = span.start.coerceIn(0, n)
+        val to = span.end.coerceIn(0, n)
+        if (to <= from) continue
+        when (span.style.uppercase(Locale.US)) {
+            "BOLD" -> for (k in from until to) bold[k] = true
+            "ITALIC" -> for (k in from until to) italic[k] = true
+            "CODE" -> for (k in from until to) code[k] = true
+            "HEADING", "BULLET", "QUOTE" -> for (k in from until to) blockStyles[k] = span.style.uppercase(Locale.US)
+        }
+    }
+    val html = StringBuilder()
+    var offset = 0
+    var openList = false
+    fun closeList() {
+        if (openList) {
+            html.append("</ul>")
+            openList = false
+        }
+    }
+    for (line in body.split('\n')) {
+        val lineStart = offset
+        offset += line.length + 1
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) {
+            closeList()
+            continue
+        }
+        val firstNonSpace = line.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+        val block = blockStyles.getOrElse(lineStart + firstNonSpace) { null }
+        val inline = renderInline(line, lineStart, bold, italic, code)
+        when (block) {
+            "HEADING" -> {
+                closeList()
+                html.append("<h3>").append(inline).append("</h3>")
+            }
+            "QUOTE" -> {
+                closeList()
+                html.append("<blockquote><p>").append(inline).append("</p></blockquote>")
+            }
+            "BULLET" -> {
+                if (!openList) {
+                    html.append("<ul>")
+                    openList = true
+                }
+                html.append("<li>").append(inline.trimStart()).append("</li>")
+            }
+            else -> {
+                closeList()
+                html.append("<p>").append(inline).append("</p>")
+            }
+        }
+    }
+    closeList()
+    if (html.isBlank()) html.append("<p>Bab ini belum berisi teks.</p>")
+    return html.toString()
+}
+
+fun gydustBookHtml(book: GydustBookDto, chapters: List<GydustChapterDto>, fallbackAuthor: String): String {
+    val author = book.author.trim().ifEmpty { fallbackAuthor.trim() }
+    val html = StringBuilder()
+    html.append("<div class=\"cover-doc\">")
+    html.append("<p><strong>").append(escapeHtml(book.title.ifBlank { "Tanpa judul" })).append("</strong></p>")
+    if (author.isNotEmpty()) html.append("<p class=\"cover-author\">").append(escapeHtml(author)).append("</p>")
+    html.append("</div>\n")
+    if (chapters.isEmpty()) {
+        html.append("<h1>Belum ada bab</h1><p>Buku ini belum berisi bab.</p>")
+    } else {
+        for (chapter in chapters) {
+            html.append("<h1>").append(escapeHtml(chapter.title.ifBlank { "Bab" })).append("</h1>")
+            html.append(gydustChapterHtml(chapter))
+            html.append("\n")
+        }
+    }
+    return html.toString()
+}
+
+/**
+ * Terapkan backup Gydust ke Pustaka Reader. Hanya membaca: buku Gydust disimpan
+ * sebagai berkas HTML dengan format GYDUST dan id "gydust-<id>".
+ */
+fun applyGydustBackup(
+    store: ReaderStore,
+    data: GydustData,
+    lastAppliedDocId: String?,
+    now: Long = System.currentTimeMillis(),
+): GydustApplyResult {
+    val existing = store.state.value.books
+    val existingManaged = existing.filter { it.id.startsWith("gydust-") }.associateBy { it.id }
+    val byBook = data.chapters.groupBy { it.bookId }
+    val remoteIds = mutableSetOf<String>()
+
+    for (dto in data.books) {
+        val id = "gydust-${dto.id}"
+        val chapters = byBook[dto.id].orEmpty()
+        val html = gydustBookHtml(dto, chapters, data.penName)
+        val fileName = "$id.html"
+        val file: File = File(store.booksDir(), fileName)
+        val bytes = html.toByteArray(Charsets.UTF_8)
+        val changed = !file.isFile || file.length() != bytes.size.toLong() ||
+            runCatching { file.readText(Charsets.UTF_8) != html }.getOrDefault(true)
+        if (changed) file.writeBytes(bytes)
+        val author = dto.author.trim().ifEmpty { data.penName }
+        val book = Book(
+            id = id,
+            title = dto.title.trim().ifEmpty { "Tanpa judul" },
+            author = author,
+            format = BookFormat.GYDUST,
+            size = bytes.size.toLong(),
+            addedAt = (dto.updatedAt.takeIf { it > 0 } ?: dto.createdAt.takeIf { it > 0 } ?: now),
+            fileName = fileName,
+        )
+        remoteIds += id
+        store.upsertBook(book)
+    }
+
+    var removed = 0
+    for (old in existingManaged.keys) {
+        if (old !in remoteIds) {
+            store.removeBook(old)
+            removed++
+        }
+    }
+
+    var progressBook: String? = null
+    var progressChapter: Int? = null
+    val lastDocId = data.lastDocId
+    if (lastDocId != null && lastDocId != lastAppliedDocId) {
+        val chapter = data.chapters.firstOrNull { it.id == lastDocId }
+        if (chapter != null) {
+            val bookChapters = byBook[chapter.bookId].orEmpty()
+            val index = bookChapters.indexOfFirst { it.id == lastDocId }
+            if (index >= 0) {
+                val bookId = "gydust-${chapter.bookId}"
+                val local = store.getProgress(bookId)
+                if (local == null || local.chapter == null) {
+                    store.saveProgress(bookId, Progress(chapter = index, scroll = 0.0, updatedAt = now))
+                    progressBook = bookId
+                    progressChapter = index
+                }
+            }
+        }
+    }
+
+    return GydustApplyResult(
+        bookCount = data.books.size,
+        chapterCount = data.chapters.size,
+        importedProgressBook = progressBook,
+        importedProgressChapter = progressChapter,
+        removedCount = removed,
+    )
+}

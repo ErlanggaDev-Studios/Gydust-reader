@@ -8,6 +8,7 @@ import { listBooks, putBook, removeBook } from './db';
 import { errorMessage } from './content';
 import { importFile } from './importer';
 import { clearProgress, getSettings, saveSettings } from './storage';
+import { syncDrive } from './gdrive';
 import type { Book, Settings } from './types';
 
 type View = { name: 'library' | 'connect' | 'settings' } | { name: 'reader'; book: Book };
@@ -22,14 +23,45 @@ export default function App() {
   const [importing, setImporting] = useState(false);
   const toastTimer = useRef<number | undefined>(undefined);
 
-  useEffect(() => {
-    listBooks()
-      .then(setBooks)
-      .catch(() => {
-        setToast({ kind: 'error', text: 'Pustaka tidak bisa dimuat. Penyimpanan browser mungkin diblokir.' });
-      })
-      .finally(() => setLoading(false));
+  const reloadBooks = useCallback(async () => {
+    try {
+      setBooks(await listBooks());
+    } catch {
+      setToast({ kind: 'error', text: 'Pustaka tidak bisa dimuat. Penyimpanan browser mungkin diblokir.' });
+    }
   }, []);
+
+  const handleDriveSync = useCallback(
+    async (userInitiated = true) => {
+      const result = await syncDrive(userInitiated);
+      if (result.changed) await reloadBooks();
+    },
+    [reloadBooks],
+  );
+
+  useEffect(() => {
+    let alive = true;
+    listBooks()
+      .then((list) => {
+        if (alive) setBooks(list);
+      })
+      .catch(() => {
+        if (alive) setToast({ kind: 'error', text: 'Pustaka tidak bisa dimuat. Penyimpanan browser mungkin diblokir.' });
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    // Tarik otomatis saat aplikasi dibuka dan saat tab kembali aktif.
+    void handleDriveSync(false);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void handleDriveSync(false);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      alive = false;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [handleDriveSync]);
 
   const showToast = useCallback((next: Toast) => {
     window.clearTimeout(toastTimer.current);
@@ -136,7 +168,7 @@ export default function App() {
           <div className="side-spacer" />
           <div className="side-card">
             <p className="side-card-title">Semua terbuka</p>
-            <p className="side-card-text">Tidak ada akun atau server. Buku dan posisi baca tinggal di perangkat ini.</p>
+            <p className="side-card-text">Buku dan posisi baca tinggal di perangkat ini. Sambungkan Google Drive untuk menarik backup Gydust.</p>
           </div>
           <p className="sidebar-foot">Gydust Reader 0.1.0 · lokal-first</p>
         </aside>
@@ -152,7 +184,7 @@ export default function App() {
             onBack={() => setView({ name: 'library' })}
           />
         ) : view.name === 'connect' ? (
-          <Connect onImport={handleImport} bookCount={books.length} />
+          <Connect onImport={handleImport} bookCount={books.length} onSync={handleDriveSync} />
         ) : view.name === 'settings' ? (
           <SettingsScreen settings={settings} onSettings={updateSettings} />
         ) : (

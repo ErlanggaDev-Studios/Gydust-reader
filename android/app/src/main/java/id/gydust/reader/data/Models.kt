@@ -10,6 +10,7 @@ enum class BookFormat(val label: String, val ext: String, val mime: String) {
     HTML("HTML", "html", "text/html"),
     MD("Markdown", "md", "text/markdown"),
     TXT("TXT", "txt", "text/plain"),
+    GYDUST("Gydust", "html", "text/html"),
 }
 
 @Serializable

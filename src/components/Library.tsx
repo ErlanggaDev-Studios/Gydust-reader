@@ -26,9 +26,11 @@ export function BookCard({ book, onOpen, onDelete }: { book: Book; onOpen: () =>
             color: `hsl(${hue} 34% 22%)`,
           }}
         >
-          <span className="book-cover-title">{book.title}</span>
-          <span className="book-cover-author">{book.author || 'Penulis tidak diketahui'}</span>
           <span className="book-cover-spine" aria-hidden="true" />
+          <span className="book-cover-ornament" aria-hidden="true">
+            {book.title.trim().charAt(0).toUpperCase() || 'G'}
+          </span>
+          <span className="book-cover-author">{book.author || 'Penulis tidak diketahui'}</span>
         </span>
         <span className="book-meta">
           <span className="book-title">{book.title}</span>
@@ -40,7 +42,7 @@ export function BookCard({ book, onOpen, onDelete }: { book: Book; onOpen: () =>
         </span>
       </button>
       <button type="button" className="book-delete" onClick={onDelete} aria-label={`Hapus ${book.title}`} title="Hapus buku">
-        <Trash2 size={16} aria-hidden="true" />
+        <Trash2 size={14} aria-hidden="true" />
       </button>
     </li>
   );

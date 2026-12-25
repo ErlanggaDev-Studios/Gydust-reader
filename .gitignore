@@ -12,3 +12,8 @@ android/keystore.properties
 android/*.p12
 android/*.jks
 android/*.keystore
+
+# Env lokal
+.env
+.env.*
+!.env.example

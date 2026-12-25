@@ -1940,3 +1940,306 @@ img {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- Perbaikan UI Pustaka mobile (masukan Putra 25 Des) ---------- */
+
+/* Navigasi bawah solid, tidak tembus pandang, dan konten punya ruang bawah. */
+.bottom-nav {
+  background: var(--surface);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 0 -6px 18px rgb(30 24 16 / 0.08);
+}
+
+.page {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Judul halaman dan judul bagian memakai skala lebih tenang. */
+.topbar {
+  min-height: 48px;
+  margin-bottom: 8px;
+}
+
+.topbar-title {
+  font-size: 19px;
+}
+
+.section-heading {
+  font-size: 15px;
+  letter-spacing: 0;
+}
+
+.shelf-head {
+  margin-top: 2px;
+}
+
+.shelf-count {
+  font-size: 11.5px;
+}
+
+/* Sampul: judul hanya satu kali (di bawah sampul), sampul berisi inisial + penulis. */
+.book-grid {
+  grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+  gap: 16px 12px;
+}
+
+.book-open {
+  gap: 6px;
+}
+
+.book-cover {
+  padding: 12px 11px 11px 18px;
+}
+
+.book-cover-ornament {
+  margin: auto;
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 1.7rem;
+  line-height: 1;
+  opacity: 0.5;
+  user-select: none;
+}
+
+.book-cover-author {
+  margin-top: 0;
+  padding-top: 0;
+  font-size: 0.66rem;
+}
+
+.book-meta {
+  gap: 1px;
+}
+
+.book-title {
+  font-size: 0.84rem;
+  line-height: 1.28;
+}
+
+.book-author {
+  font-size: 0.73rem;
+}
+
+.book-tags {
+  margin-top: 3px;
+  gap: 5px;
+}
+
+.book-tags .chip {
+  font-size: 0.6rem;
+  padding: 2px 7px;
+}
+
+/* Tombol hapus kecil dan tidak mencolok, di sudut bawah kartu. */
+.book-delete {
+  top: auto;
+  right: 0;
+  bottom: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.5;
+  box-shadow: none;
+}
+
+.book-delete:hover,
+.book-delete:focus-visible {
+  opacity: 1;
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+@media (max-width: 639px) {
+  /* Daftar ringkas di HP: sampul kecil di kiri, judul dan label di kanan. */
+  .book-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .book-card {
+    padding-right: 32px;
+  }
+
+  .book-open {
+    flex-direction: row;
+    align-items: center;
+    gap: 11px;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .book-open:hover .book-cover {
+    transform: none;
+    box-shadow:
+      0 3px 8px rgba(84, 56, 28, 0.14),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+  }
+
+  .book-cover {
+    flex: 0 0 50px;
+    width: 50px;
+    height: 68px;
+    aspect-ratio: auto;
+    padding: 6px 5px 6px 10px;
+    border-radius: 5px 9px 9px 5px;
+    box-shadow:
+      0 3px 8px rgba(84, 56, 28, 0.14),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+  }
+
+  .book-cover-spine {
+    width: 4px;
+  }
+
+  .book-cover-ornament {
+    font-size: 1.05rem;
+  }
+
+  .book-cover-author {
+    display: none;
+  }
+
+  .book-meta {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .book-title {
+    font-size: 0.86rem;
+    -webkit-line-clamp: 2;
+  }
+
+  .book-author {
+    font-size: 0.74rem;
+  }
+
+  .book-tags {
+    margin-top: 4px;
+  }
+
+  .book-tags .chip {
+    font-size: 0.6rem;
+    padding: 2px 7px;
+  }
+
+  .book-delete {
+    top: 50%;
+    right: 0;
+    bottom: auto;
+    transform: translateY(-50%);
+  }
+
+  .book-delete:active {
+    transform: translateY(-50%) scale(0.92);
+  }
+
+  .bottom-nav {
+    height: calc(58px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .topbar-title {
+    font-size: 19px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .topbar-title {
+    font-size: 22px;
+  }
+
+  .page {
+    padding-bottom: 56px;
+  }
+}
+
+/* Kartu status Google Drive di halaman Sambungkan. */
+.drive-status-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.drive-status-head h2 {
+  font-family: var(--font-sans);
+  font-size: 0.95rem;
+  font-weight: 700;
+  margin: 0;
+  flex: 1;
+}
+
+.drive-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.5;
+  flex: none;
+}
+
+.drive-dot--on {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.drive-facts {
+  margin: 0 0 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.drive-facts > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.drive-facts dt {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.drive-facts dd {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: right;
+}
+
+.drive-message {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.drive-message--error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.drive-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.connect-card code {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+  background: var(--surface-2);
+  border-radius: 4px;
+  padding: 0.05em 0.3em;
+}

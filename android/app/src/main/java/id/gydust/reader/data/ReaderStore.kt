@@ -43,6 +43,14 @@ class ReaderStore(private val context: Context) {
         writeAtomic(booksFile, json.encodeToString(next))
     }
 
+    /** Tambah atau ganti buku dengan id yang sama (dipakai sync Gydust). */
+    @Synchronized
+    fun upsertBook(book: Book) {
+        val next = (_state.value.books.filterNot { it.id == book.id } + book).sortedByDescending { it.addedAt }
+        _state.value = _state.value.copy(books = next)
+        writeAtomic(booksFile, json.encodeToString(next))
+    }
+
     @Synchronized
     fun removeBook(id: String) {
         val current = _state.value.books

@@ -256,7 +256,8 @@ export async function loadContent(book: Book): Promise<BookContent> {
       const html = await marked.parse(text);
       return splitChapters(html);
     }
-    case 'html': {
+    case 'html':
+    case 'gydust': {
       const text = await book.blob.text();
       if (!text.trim()) throw new Error('File HTML kosong.');
       const doc = new DOMParser().parseFromString(text, 'text/html');

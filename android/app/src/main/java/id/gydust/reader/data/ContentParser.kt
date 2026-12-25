@@ -252,7 +252,7 @@ fun parseTxtContent(text: String): BookContent {
 
 fun loadBookContent(file: File, format: BookFormat): BookContent = when (format) {
     BookFormat.DOCX -> parseDocxContent(file)
-    BookFormat.HTML -> parseHtmlContent(file.readText(Charsets.UTF_8))
+    BookFormat.HTML, BookFormat.GYDUST -> parseHtmlContent(file.readText(Charsets.UTF_8))
     BookFormat.MD -> parseMarkdownContent(file.readText(Charsets.UTF_8))
     BookFormat.TXT -> parseTxtContent(file.readText(Charsets.UTF_8))
     else -> throw ImportException("Format ini bukan pembaca teks.")
