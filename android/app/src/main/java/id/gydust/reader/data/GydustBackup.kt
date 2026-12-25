@@ -2,6 +2,10 @@ package id.gydust.reader.data
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 import java.util.Locale
 
@@ -72,13 +76,29 @@ private val gydustJson = Json { ignoreUnknownKeys = true; isLenient = true; coer
 fun parseGydustBackup(raw: String): GydustData {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) throw ImportException("Berkas backup Gydust kosong.")
+    val element = try {
+        gydustJson.parseToJsonElement(trimmed)
+    } catch (_: Throwable) {
+        throw ImportException("Berkas di Google Drive bukan backup Gydust yang valid.")
+    }
+    val root = element as? JsonObject
+        ?: throw ImportException("Berkas di Google Drive bukan backup Gydust yang valid.")
+    if (root["books"] !is JsonArray && root["chapters"] !is JsonArray) {
+        throw ImportException("Berkas di Google Drive bukan backup Gydust yang valid.")
+    }
+    // Terima backup dari versi Gydust yang lebih baru: schema boleh berapa pun selama >= 1.
+    // Field yang dikenal dibaca, field asing diabaikan. Hanya tolak kalau benar-benar rusak.
+    val schema = root["schema"]
+    if (schema != null && schema !is JsonNull) {
+        val value = (schema as? JsonPrimitive)?.content?.toIntOrNull()
+        if (value == null || value < 1) {
+            throw ImportException("Berkas di Google Drive bukan backup Gydust yang valid.")
+        }
+    }
     val dto = try {
         gydustJson.decodeFromString<GydustBackupDto>(trimmed)
     } catch (_: Throwable) {
         throw ImportException("Berkas di Google Drive bukan backup Gydust yang valid.")
-    }
-    if (dto.schema < 1 || dto.schema > 2) {
-        throw ImportException("Backup ini berasal dari versi Gydust yang lebih baru. Perbarui Gydust dulu.")
     }
     val books = dto.books.filter { it.id.isNotBlank() && it.deletedAt == null }
     val bookIds = books.map { it.id }.toSet()

@@ -34,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,19 +43,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.credentials.CredentialManager
-import androidx.credentials.CustomCredential
-import androidx.credentials.GetCredentialRequest
-import androidx.credentials.exceptions.GetCredentialException
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import id.gydust.reader.sync.DriveAuth
 import id.gydust.reader.sync.DriveSync
 import id.gydust.reader.sync.formatSyncTime
 import id.gydust.reader.ui.theme.Literata
 import id.gydust.reader.ui.theme.LocalGydustColors
-import kotlinx.coroutines.launch
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -69,79 +60,66 @@ fun ConnectScreen(driveSync: DriveSync, bookCount: Int) {
     val colors = LocalGydustColors.current
     val context = LocalContext.current
     val activity = context.findActivity()
-    val scope = rememberCoroutineScope()
     val syncState by driveSync.state.collectAsStateWithLifecycle()
     var signingIn by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
 
     val authLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        signingIn = false
         val act = activity ?: return@rememberLauncherForActivityResult
-        if (result.resultCode != Activity.RESULT_OK) {
-            val msg = "Izin Google Drive dibatalkan."
-            authError = msg
-            driveSync.reportError(msg)
-        } else {
-            val err = driveSync.handleAuthorizationResult(act, result.data)
-            if (err != null) authError = err
+        when (result.resultCode) {
+            Activity.RESULT_OK -> {
+                val err = driveSync.handleAuthorizationResult(act, result.data)
+                if (err != null) {
+                    authError = err
+                } else {
+                    authError = null
+                }
+            }
+            Activity.RESULT_CANCELED -> {
+                // Pengguna menutup jendela izin atau menolak akses.
+                authError = "Izin Google Drive dibatalkan. Reader membutuhkan izin drive.appdata untuk membaca backup."
+            }
+            else -> {
+                val msg = "Jendela izin Google berakhir tidak biasa (kode ${result.resultCode}). Coba lagi."
+                authError = msg
+                driveSync.reportError(msg)
+            }
         }
     }
 
-    fun launchAuthorization() {
+    /**
+     * Login langsung lewat Authorization API (Google Identity), tanpa Credential Manager / ID token.
+     * Yang dibutuhkan Reader hanya access token untuk scope drive.appdata.
+     */
+    fun signInWithGoogle() {
+        if (signingIn) return
         val act = activity
         if (act == null) {
             authError = "Layar ini tidak bisa membuka izin Google. Coba lagi dari aplikasi."
             return
         }
+        authError = null
+        signingIn = true
         driveSync.requestAuthorization(
             activity = act,
             onResolution = { sender ->
                 runCatching {
                     authLauncher.launch(IntentSenderRequest.Builder(sender).build())
                 }.onFailure {
-                    authError = "Jendela izin Google tidak bisa dibuka."
+                    signingIn = false
+                    val msg = "Jendela izin Google tidak bisa dibuka. Coba lagi."
+                    authError = msg
+                    driveSync.reportError(msg)
                 }
             },
             onError = { msg ->
+                signingIn = false
                 authError = msg
                 driveSync.reportError(msg)
             },
+            onAuthorized = { signingIn = false },
         )
-    }
-
-    fun signInWithGoogle() {
-        if (signingIn) return
-        if (activity == null) {
-            authError = "Layar ini tidak bisa membuka login Google. Coba lagi dari aplikasi."
-            return
-        }
-        scope.launch {
-            signingIn = true
-            authError = null
-            try {
-                val option = GetSignInWithGoogleOption.Builder(DriveAuth.WEB_CLIENT_ID).build()
-                val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
-                val response = CredentialManager.create(context).getCredential(context = context, request = request)
-                val credential = response.credential
-                if (credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    GoogleIdTokenCredential.createFrom(credential.data)
-                    launchAuthorization()
-                } else {
-                    authError = "Akun Google tidak dikenali. Coba lagi."
-                }
-            } catch (e: GetCredentialException) {
-                val raw = e.localizedMessage.orEmpty()
-                authError = when {
-                    raw.contains("28444") -> "Konfigurasi Google Cloud belum cocok (client Android dan SHA-1). Hubungi Putra."
-                    raw.contains("canceled", true) || raw.contains("cancelled", true) || e.javaClass.simpleName.contains("NoCredential") -> "Masuk dengan Google dibatalkan."
-                    raw.isNotBlank() -> "Masuk dengan Google gagal: $raw"
-                    else -> "Masuk dengan Google gagal. Coba lagi."
-                }
-            } catch (e: Throwable) {
-                authError = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Masuk dengan Google gagal. Coba lagi."
-            } finally {
-                signingIn = false
-            }
-        }
     }
 
     fun syncNow() {
@@ -268,7 +246,7 @@ fun ConnectScreen(driveSync: DriveSync, bookCount: Int) {
                     }
                 } else {
                     PrimaryAction(
-                        text = if (signingIn) "Membuka akun Google…" else "Masuk dengan Google",
+                        text = if (signingIn) "Menunggu izin Google…" else "Masuk dengan Google",
                         enabled = !signingIn,
                         modifier = Modifier.fillMaxWidth(),
                         onClick = { signInWithGoogle() },

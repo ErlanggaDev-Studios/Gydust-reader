@@ -118,15 +118,59 @@ class ContentParserTest {
     }
 
     @Test
-    fun gydustBackupRejectsNewerSchemaAndGarbage() {
-        try {
-            parseGydustBackup("""{"schema":3,"books":[],"chapters":[]}""")
-            throw AssertionError("Seharusnya ditolak")
-        } catch (e: ImportException) {
-            assertTrue(e.message!!.contains("lebih baru"))
-        }
+    fun gydustBackupReadsNewerSchemaAndIgnoresUnknownFields() {
+        // Gydust 1.7.0/25 menulis schema 3 dengan field baru (volumes, snapshots, tombstones).
+        val raw = """
+            {
+              "schema": 3,
+              "exportedAt": 1766000000000,
+              "snapshots": [{"id":"s1","chapterId":"c1","body":"lama","kind":"auto","createdAt":1}],
+              "tombstones": [{"id":"t1","kind":"book","targetId":"b9","deletedAt":5}],
+              "books": [
+                {"id":"b1","title":"Buku Baru","author":"Penulis","tags":["fiksi"],"cover":2,"volumes":[{"id":"v1","title":"Jilid 1"}],"createdAt":10,"updatedAt":20,"deletedAt":null}
+              ],
+              "chapters": [
+                {"id":"c1","bookId":"b1","volumeId":"v1","title":"Bab Baru","body":"Isi bab dari versi baru","markdown":false,"spans":[],"order":1,"createdAt":1,"updatedAt":2,"deletedAt":null}
+              ],
+              "settings": {"lastDocId":"c1","profile":{"penName":"Nama Pena"},"futureField":{"x":1}}
+            }
+        """.trimIndent()
+        val data = parseGydustBackup(raw)
+        assertEquals(1, data.books.size)
+        assertEquals("Buku Baru", data.books[0].title)
+        assertEquals(1, data.chapters.size)
+        assertEquals("Bab Baru", data.chapters[0].title)
+        assertTrue(data.chapters[0].body.contains("versi baru"))
+    }
+
+    @Test
+    fun gydustBackupReadsVeryNewSchemaNumber() {
+        val data = parseGydustBackup("""{"schema":99,"books":[],"chapters":[],"settings":{}}""")
+        assertEquals(0, data.books.size)
+    }
+
+    @Test
+    fun gydustBackupRejectsGarbage() {
         try {
             parseGydustBackup("bukan json")
+            throw AssertionError("Seharusnya ditolak")
+        } catch (e: ImportException) {
+            assertTrue(e.message!!.contains("bukan backup Gydust"))
+        }
+        try {
+            parseGydustBackup("[]")
+            throw AssertionError("Seharusnya ditolak")
+        } catch (e: ImportException) {
+            assertTrue(e.message!!.contains("bukan backup Gydust"))
+        }
+        try {
+            parseGydustBackup("""{"schema":3,"catatan":"bukan backup"}""")
+            throw AssertionError("Seharusnya ditolak")
+        } catch (e: ImportException) {
+            assertTrue(e.message!!.contains("bukan backup Gydust"))
+        }
+        try {
+            parseGydustBackup("""{"schema":0,"books":[],"chapters":[]}""")
             throw AssertionError("Seharusnya ditolak")
         } catch (e: ImportException) {
             assertTrue(e.message!!.contains("bukan backup Gydust"))
