@@ -1,5 +1,6 @@
 package id.gydust.reader.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -8,8 +9,12 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -107,6 +112,17 @@ private val GydustShapes = Shapes(
 @Composable
 fun GydustTheme(theme: Theme, content: @Composable () -> Unit) {
     val palette = paletteFor(theme)
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !palette.dark
+            controller.isAppearanceLightNavigationBars = !palette.dark
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = palette.bg.toArgb()
+        }
+    }
     val scheme = if (palette.dark) {
         darkColorScheme(
             primary = palette.accent, onPrimary = palette.onAccent,

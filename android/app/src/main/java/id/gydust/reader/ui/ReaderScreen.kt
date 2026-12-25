@@ -622,12 +622,17 @@ fun ReaderScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .heightIn(max = 560.dp)
                     .navigationBarsPadding(),
                 color = colors.surface,
                 shape = RoundedCornerShape(22.dp, 22.dp, 0.dp, 0.dp),
                 shadowElevation = 12.dp,
             ) {
-                Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp)) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Text(
                             "Tampilan baca",
@@ -643,7 +648,7 @@ fun ReaderScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(if (isPdf) "Ukuran halaman" else "Ukuran huruf", color = colors.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Text(if (isPdf) "Perbesar atau perkecil tampilan halaman." else "Berlaku untuk teks dan EPUB.", color = colors.muted, fontSize = 11.5.sp)
                         }
@@ -660,6 +665,8 @@ fun ReaderScreen(
                                 color = if (settings.fontSize > ReaderStore.FONT_MIN) colors.text else colors.muted.copy(alpha = 0.4f),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable(enabled = settings.fontSize > ReaderStore.FONT_MIN) {
@@ -672,6 +679,8 @@ fun ReaderScreen(
                                 color = colors.text,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp),
                             )
                             Text(
@@ -679,6 +688,8 @@ fun ReaderScreen(
                                 color = if (settings.fontSize < ReaderStore.FONT_MAX) colors.text else colors.muted.copy(alpha = 0.4f),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable(enabled = settings.fontSize < ReaderStore.FONT_MAX) {

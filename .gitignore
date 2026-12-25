@@ -13,7 +13,14 @@ android/*.p12
 android/*.jks
 android/*.keystore
 
+# Emulator (SDK/AVD diunduh di luar repo)
+*.avd/
+android-sdk/
+
 # Env lokal
 .env
 .env.*
 !.env.example
+
+# Cache Kotlin Gradle
+android/.kotlin/

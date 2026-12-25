@@ -69,6 +69,23 @@ Fitur pembaca: sampul di luar daftar bab, daftar isi, tombol bab sebelumnya/beri
 └── samples/                    File contoh untuk uji impor semua format
 ```
 
+## Emulator Android (tes visual)
+
+App Android ada di folder `android/`. Untuk tes visual dipakai emulator headless dari Android SDK command line. Unduhan SDK dan AVD tidak masuk repo (lihat `.gitignore`).
+
+```bash
+export ANDROID_HOME=/path/ke/android-sdk
+./scripts/emulator-setup.sh   # sekali saja: pasang emulator + system image, buat AVD
+export ANDROID_HOME=/path/ke/android-sdk
+./scripts/emulator-run.sh     # jalankan emulator tanpa jendela, tunggu boot selesai
+$ANDROID_HOME/platform-tools/adb devices
+```
+
+- `emulator-setup.sh` memakai `system-images;android-28;default;x86_64` dan AVD `gydust_reader_api28` (layar 720×1280, density 320 = 360dp agar ringan tanpa KVM). Bisa diganti lewat `EMULATOR_IMAGE` dan `EMULATOR_AVD`.
+- `emulator-run.sh` memakai KVM bila `/dev/kvm` ada. Bila tidak ada, emulator memakai emulasi software (`-accel off` dengan `ANDROID_I_WANT_MY_TCG=yes`) sehingga boot lebih lambat. Tanpa KVM, API 34 dan API 30 tidak stabil (watchdog mematikan `system_server`); API 28 boot sekitar 3–4 menit dan stabil.
+- Bila host tidak punya pustaka X11/pulse/NSS untuk emulator, letakkan hasil ekstrak paket `.deb` di `$(dirname "$ANDROID_HOME")/emulator-libs` atau set `EMULATOR_LIBS`; skrip run menambahkannya ke `LD_LIBRARY_PATH`.
+- Ambil tangkapan layar dengan `adb -e exec-out screencap -p > layar.png`.
+
 ## Catatan prototipe
 
 - **Belum ada login Google dan belum ada sinkron sungguhan dengan Gydust.** Layar "Sambungkan ke Gydust" hanya menjelaskan rencana alurnya.
