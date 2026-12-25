@@ -4,21 +4,27 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
+import android.net.Uri
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
+import id.gydust.reader.BuildConfig
+import id.gydust.reader.MainActivity
 import id.gydust.reader.data.ImportException
 import id.gydust.reader.data.ReaderStore
 import id.gydust.reader.data.applyGydustBackup
 import id.gydust.reader.data.parseGydustBackup
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -42,11 +48,14 @@ data class DriveSyncState(
     val lastMessage: String = "",
     val lastError: String = "",
     val bookCount: Int = 0,
+    val browserWaiting: Boolean = false,
 )
 
 object DriveAuth {
     const val SCOPE = "https://www.googleapis.com/auth/drive.appdata"
     const val WEB_CLIENT_ID = "555058152873-fsbav6jrufm4ekfic2ternn9sqbgcsgd.apps.googleusercontent.com"
+    /** OAuth client Desktop di project Google Cloud "Gydust" yang sama, untuk login cadangan lewat peramban. */
+    const val DESKTOP_CLIENT_ID = "555058152873-fminkkdrvm8kfl53a1jjpk5cdhvvo2ld.apps.googleusercontent.com"
     const val FILE_NAME = "libratamentum.json"
 
     fun request(): AuthorizationRequest =
@@ -59,6 +68,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
     private val prefs = context.getSharedPreferences("gydust-reader-drive", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val json = Json { ignoreUnknownKeys = true }
+    private var browserLoginJob: Job? = null
 
     private val _state = MutableStateFlow(
         DriveSyncState(
@@ -162,6 +172,80 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
             }
     }
 
+    /**
+     * Login cadangan gaya Gydust Android: buka peramban ke OAuth Desktop + loopback 127.0.0.1:53682.
+     * Kode otorisasi ditukar menjadi access token, lalu alur sync baca saja yang sama dipakai.
+     */
+    fun signInWithBrowser() {
+        if (browserLoginJob?.isActive == true) return
+        _state.value = _state.value.copy(browserWaiting = true, lastError = "")
+        setStatus(message = "Membuka peramban untuk izin Google…")
+        browserLoginJob = scope.launch {
+            try {
+                val clientId = DriveAuth.DESKTOP_CLIENT_ID
+                val clientSecret = BuildConfig.GOOGLE_CLIENT_SECRET.trim()
+                val verifier = BrowserOAuth.codeVerifier()
+                val state = BrowserOAuth.randomState()
+                val url = BrowserOAuth.authorizeUrl(clientId, BrowserOAuth.codeChallenge(verifier), state)
+                setStatus(message = "Menunggu izin Google di peramban…")
+                val code = withContext(Dispatchers.IO) {
+                    runInterruptible {
+                        BrowserOAuth.waitForCode(
+                            authUrl = url,
+                            expectedState = state,
+                            openBrowser = { address ->
+                                if (!openBrowser(address)) {
+                                    throw BrowserOAuthException("Peramban tidak bisa dibuka. Pasang peramban lalu coba lagi.")
+                                }
+                            },
+                            onCallback = { returnToApp() },
+                        )
+                    }
+                }
+                setStatus(message = "Menukar token Google…")
+                val token = withContext(Dispatchers.IO) {
+                    BrowserOAuth.exchange(clientId, clientSecret, code, verifier)
+                }
+                _state.value = _state.value.copy(browserWaiting = false)
+                acceptTokenAndSync(token)
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(browserWaiting = false, busy = false)
+                setStatus(message = "Login lewat peramban dibatalkan.", error = "")
+                throw e
+            } catch (e: Throwable) {
+                val msg = when (e) {
+                    is BrowserOAuthException -> e.message ?: "Login lewat peramban gagal. Coba lagi."
+                    else -> "Login lewat peramban gagal: ${e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName}"
+                }
+                _state.value = _state.value.copy(browserWaiting = false, busy = false)
+                setStatus(error = msg)
+            }
+        }
+    }
+
+    fun cancelBrowserLogin() {
+        browserLoginJob?.cancel()
+        browserLoginJob = null
+    }
+
+    private fun openBrowser(url: String): Boolean = runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+
+    /** Bawa aplikasi kembali ke depan setelah peramban mengirim balasan loopback. */
+    private fun returnToApp() {
+        runCatching {
+            val intent = Intent(context, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+            )
+            context.startActivity(intent)
+        }
+    }
+
     /** Baca hasil jendela izin Google Drive (ActivityResult). */
     fun handleAuthorizationResult(activity: Activity, data: Intent?): String? {
         if (data == null) return "Izin Google Drive dibatalkan."
@@ -241,11 +325,13 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
             .putLong("tokenExpiresAt", 0L)
             .remove("lastAppliedDocId")
             .apply()
+        cancelBrowserLogin()
         _state.value = _state.value.copy(
             signedIn = false,
             busy = false,
             lastError = "",
             lastMessage = "Akun diputuskan di perangkat ini.",
+            browserWaiting = false,
         )
     }
 
