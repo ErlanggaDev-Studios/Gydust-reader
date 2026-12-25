@@ -397,7 +397,7 @@ fun ReaderScreen(
                     error != null -> ReaderStateView(loading = false, message = error ?: "", onBack = onBack)
                     isEpub && epubDoc != null -> {
                         val doc = epubDoc!!
-                        val webKey = "epub-${book.id}-${settings.theme.name}-${settings.fontSize}"
+                        val webKey = "epub-${book.id}-${settings.theme.name}-${settings.fontSize}-${settings.fontFamily}"
                         val html = remember(webKey) {
                             epubBookHtml(doc, settings, scrollForReload, current)
                         }
@@ -432,7 +432,7 @@ fun ReaderScreen(
                     }
                     !isEpub && !isPdf && flowContent != null -> {
                         val chapter = if (onCover) -1 else current.coerceIn(0, (flowChapters.size - 1).coerceAtLeast(0))
-                        val webKey = "flow-${book.id}-$chapter-${settings.theme.name}-${settings.fontSize}"
+                        val webKey = "flow-${book.id}-$chapter-${settings.theme.name}-${settings.fontSize}-${settings.fontFamily}"
                         val html = remember(webKey) {
                             if (chapter < 0) {
                                 flowCoverHtml(book, flowContent?.cover, settings)
@@ -687,6 +687,29 @@ fun ReaderScreen(
                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }
+                    }
+                    if (!isPdf) {
+                        Spacer(Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(colors.border),
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text("Huruf bacaan", color = colors.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(
+                            "Berlaku untuk teks dan EPUB.",
+                            color = colors.muted,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
+                        )
+                        ReaderFontPicker(
+                            selectedKey = settings.fontFamily,
+                            onSelect = { key -> store.updateSettings(settings.copy(fontFamily = key)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            compact = true,
+                        )
                     }
                     Text(
                         "Tema terang, sepia, dan gelap diatur di menu Pengaturan.",

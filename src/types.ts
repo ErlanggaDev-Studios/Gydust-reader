@@ -23,6 +23,8 @@ export interface Progress {
 export interface Settings {
   theme: Theme;
   fontSize: number;
+  /** Kunci font bacaan dari src/fonts.ts. Default: literata. */
+  fontFamily: string;
 }
 
 export interface ReaderProps {

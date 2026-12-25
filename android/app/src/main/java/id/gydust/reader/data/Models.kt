@@ -35,6 +35,7 @@ enum class Theme(val label: String) {
 data class Settings(
     val theme: Theme = Theme.LIGHT,
     val fontSize: Int = 100,
+    val fontFamily: String = FontCatalog.DEFAULT_KEY,
 )
 
 @Serializable

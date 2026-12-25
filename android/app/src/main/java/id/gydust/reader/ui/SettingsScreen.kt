@@ -159,6 +159,27 @@ fun SettingsScreen(
                             )
                         }
                     }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp)
+                            .height(1.dp)
+                            .background(colors.border),
+                    )
+
+                    Text("Huruf bacaan", color = colors.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(
+                        "Semua font Gydust sudah tersimpan di aplikasi. Berlaku untuk teks dan EPUB.",
+                        color = colors.muted,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                    ReaderFontPicker(
+                        selectedKey = settings.fontFamily,
+                        onSelect = { key -> onSettings(settings.copy(fontFamily = key)) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    )
                 }
             }
 
@@ -179,7 +200,7 @@ fun SettingsScreen(
                         lineHeight = 20.sp,
                     )
                     Text(
-                        "Huruf bacaan: Literata. Ikon: Lucide, sama seperti Gydust.",
+                        "Huruf bacaan: ${id.gydust.reader.data.FontCatalog.fonts.size} font Gydust (bawaan + 5 paket) tersimpan di aplikasi. Ikon: Lucide, sama seperti Gydust.",
                         color = colors.muted,
                         fontSize = 11.5.sp,
                         modifier = Modifier.padding(top = 10.dp),

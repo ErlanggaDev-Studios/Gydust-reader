@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { errorMessage, loadContent, type Chapter } from '../content';
 import { exportChapterPng } from '../exportPng';
+import { fontStack } from '../fonts';
 import { FONT_MAX, FONT_MIN, FONT_STEP, getProgress, saveProgress } from '../storage';
 import type { Progress, ReaderProps } from '../types';
 import { BottomBar, ReaderError, ReaderLoading, SettingsSheet, TocDrawer, TopBar } from './ReaderChrome';
@@ -138,7 +139,10 @@ export default function FlowReader({ book, settings, onSettings, onBack }: Reade
   };
 
   const themeClass = `reader theme-${settings.theme}`;
-  const style = { '--scale': settings.fontSize / 100 } as React.CSSProperties;
+  const style = {
+    '--scale': settings.fontSize / 100,
+    '--font-serif': fontStack(settings.fontFamily),
+  } as React.CSSProperties;
   const onCover = current < 0;
   const coverHasText = Boolean(cover && cover.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim());
 

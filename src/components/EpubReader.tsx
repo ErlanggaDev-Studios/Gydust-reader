@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { exportChapterPng } from '../exportPng';
+import { fontStack, readerFontFaceCss } from '../fonts';
 import { FONT_MAX, FONT_MIN, FONT_STEP, getProgress, saveProgress } from '../storage';
 import type { Progress, ReaderProps, Settings, Theme } from '../types';
 import { BottomBar, ReaderError, ReaderLoading, SettingsSheet, TocDrawer, TopBar } from './ReaderChrome';
@@ -38,13 +39,13 @@ const PALETTES: Record<Theme, { bg: string; fg: string; link: string; muted: str
   dark: { bg: '#111615', fg: '#ece7db', link: '#7fc1ae', muted: '#a6b3ac' },
 };
 
-function epubTheme(theme: Theme) {
+function epubTheme(theme: Theme, fontKey: string) {
   const p = PALETTES[theme];
   return {
     body: {
       background: p.bg,
       color: p.fg,
-      'font-family': 'Literata, Georgia, "Times New Roman", serif',
+      'font-family': fontStack(fontKey),
       'line-height': '1.75',
       padding: '10px 4px 48px',
       margin: '0',
@@ -61,19 +62,41 @@ function epubTheme(theme: Theme) {
   };
 }
 
-function fontCss(): string {
-  const base = new URL('/fonts/', window.location.origin).href;
+function fontCss(settings: Settings): string {
+  const base = new URL('fonts/', document.baseURI).href;
+  const faces = readerFontFaceCss().replace(/url\('fonts\//g, `url('${base}`);
   return `
-    @font-face { font-family: 'Literata'; font-style: normal; font-weight: 400; font-display: swap; src: url('${base}literata-regular.ttf') format('truetype'); }
-    @font-face { font-family: 'Literata'; font-style: italic; font-weight: 400; font-display: swap; src: url('${base}literata-italic.ttf') format('truetype'); }
-    @font-face { font-family: 'Literata'; font-style: normal; font-weight: 700; font-display: swap; src: url('${base}literata-bold.ttf') format('truetype'); }
-    html, body { font-family: 'Literata', Georgia, 'Times New Roman', serif !important; }
+    ${faces}
+    html, body { font-family: ${fontStack(settings.fontFamily)} !important; }
   `;
 }
 
+function updateFontStyle(doc: Document, settings: Settings) {
+  try {
+    const style = doc.getElementById('gydust-font-faces') ?? doc.createElement('style');
+    style.id = 'gydust-font-faces';
+    style.textContent = fontCss(settings);
+    if (!style.parentNode) doc.head.appendChild(style);
+  } catch {
+    /* abaikan */
+  }
+}
+
 function applySettings(rendition: any, settings: Settings) {
+  for (const theme of ['light', 'sepia', 'dark'] as Theme[]) {
+    rendition.themes.register(theme, epubTheme(theme, settings.fontFamily));
+  }
   rendition.themes.select(settings.theme);
   rendition.themes.fontSize(`${settings.fontSize}%`);
+  try {
+    const contents: any[] = rendition.getContents?.() ?? [];
+    for (const content of contents) {
+      const doc = content?.document;
+      if (doc) updateFontStyle(doc, settings);
+    }
+  } catch {
+    /* iframe belum siap: gaya akan dipasang lewat hook content */
+  }
 }
 
 export default function EpubReader({ book, settings, onSettings, onBack }: ReaderProps) {
@@ -151,16 +174,10 @@ export default function EpubReader({ book, settings, onSettings, onBack }: Reade
           spread: 'none',
         });
         renditionRef.current = rendition;
-        rendition.themes.register('light', epubTheme('light'));
-        rendition.themes.register('sepia', epubTheme('sepia'));
-        rendition.themes.register('dark', epubTheme('dark'));
         applySettings(rendition, settingsRef.current);
         rendition.hooks.content.register((contents: any) => {
           try {
-            const doc = contents.document;
-            const style = doc.createElement('style');
-            style.textContent = fontCss();
-            doc.head.appendChild(style);
+            updateFontStyle(contents.document, settingsRef.current);
           } catch {
             /* abaikan */
           }
