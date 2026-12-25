@@ -24,6 +24,15 @@ val signingProperties = Properties().apply {
 val signingStoreFile = signingProperties.getProperty("storeFile")?.takeIf { it.isNotBlank() }
 val signingFile = signingStoreFile?.let { rootProject.file(it) }
 
+// Client secret OAuth Desktop (project Google Cloud "Gydust") untuk login cadangan lewat peramban.
+// Tidak disimpan di repo: isi lewat env READER_GOOGLE_CLIENT_SECRET atau properti Gradle reader.googleClientSecret.
+val googleClientSecret = ((project.findProperty("reader.googleClientSecret") as? String)
+    ?: System.getenv("READER_GOOGLE_CLIENT_SECRET")
+    ?: "").trim()
+
+fun buildConfigString(value: String): String =
+    "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+
 android {
     namespace = "id.gydust.reader"
     compileSdk = 35
@@ -32,8 +41,9 @@ android {
         applicationId = "id.gydust.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.2.0"
+        buildConfigField("String", "GOOGLE_CLIENT_SECRET", buildConfigString(googleClientSecret))
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -70,6 +80,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {

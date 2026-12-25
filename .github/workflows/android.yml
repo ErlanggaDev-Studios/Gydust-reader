@@ -82,9 +82,15 @@ jobs:
 
       - name: Build release APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
         env:
           READER_KEY_ALIAS: ${{ secrets.READER_KEY_ALIAS }}
+          READER_GOOGLE_CLIENT_SECRET: ${{ secrets.READER_GOOGLE_CLIENT_SECRET || secrets.LIBRATAMENTUM_GOOGLE_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${READER_GOOGLE_CLIENT_SECRET:-}" ]; then
+            echo "::warning::Secret READER_GOOGLE_CLIENT_SECRET belum diisi; login cadangan lewat peramban akan gagal saat tukar token."
+          fi
+          ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Verify APK signature
         run: |
@@ -106,16 +112,18 @@ jobs:
       - name: Attach APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: Gydust Reader v1.0.0
+          tag_name: v1.2.0
+          name: Gydust Reader v1.2.0
           body: |
-            Gydust Reader v1.0.0 — pembaca buku Android native (Kotlin + Jetpack Compose).
+            Gydust Reader v1.2.0 — pembaca buku Android native (Kotlin + Jetpack Compose).
 
             Isi rilis:
             - Impor EPUB, PDF, DOCX, HTML, Markdown, TXT.
-            - Pembaca EPUB gulir, PDF halaman, bab untuk dokumen teks, tema Terang/Sepia/Gelap, font Literata.
+            - Pembaca EPUB gulir, PDF halaman, bab untuk dokumen teks, tema Terang/Sepia/Gelap.
+            - Semua font Gydust: 5 font bawaan + 5 paket font, tersedia offline.
             - Ekspor bab aktif ke PNG atau ZIP.
             - Tarik backup Gydust dari Google Drive (`drive.appdata`, hanya membaca).
+            - Login Google diperbaiki, dengan cadangan login lewat peramban.
 
             APK ditandatangani dengan keystore rilis Reader dari secrets repo.
           files: android/app/build/outputs/apk/release/app-release.apk

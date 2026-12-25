@@ -67,24 +67,24 @@ fun ConnectScreen(driveSync: DriveSync, bookCount: Int) {
     val authLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         signingIn = false
         val act = activity ?: return@rememberLauncherForActivityResult
-        when (result.resultCode) {
-            Activity.RESULT_OK -> {
-                val err = driveSync.handleAuthorizationResult(act, result.data)
-                if (err != null) {
-                    authError = err
-                } else {
-                    authError = null
-                }
-            }
-            Activity.RESULT_CANCELED -> {
-                // Pengguna menutup jendela izin atau menolak akses.
-                authError = "Izin Google Drive dibatalkan. Reader membutuhkan izin drive.appdata untuk membaca backup."
-            }
-            else -> {
-                val msg = "Jendela izin Google berakhir tidak biasa (kode ${result.resultCode}). Coba lagi."
-                authError = msg
-                driveSync.reportError(msg)
-            }
+        val intentData = result.data
+        val note = "kode ${result.resultCode}, data intent ${if (intentData != null) "ada" else "tidak ada"}"
+        // Beberapa perangkat mengembalikan RESULT_CANCELED tetapi tetap membawa data hasil izin.
+        // Selalu coba baca data dulu; baru anggap dibatalkan bila benar-benar tidak ada data.
+        if (intentData != null) {
+            val err = driveSync.handleAuthorizationResult(act, intentData)
+            authError = if (err != null) "$err ($note)" else null
+        } else if (result.resultCode == Activity.RESULT_OK) {
+            val msg = "Google tidak mengirim hasil izin ($note). Coba lagi atau pakai Masuk lewat peramban (cadangan)."
+            authError = msg
+            driveSync.reportError(msg)
+        } else if (result.resultCode == Activity.RESULT_CANCELED) {
+            authError = "Izin Google Drive dibatalkan atau jendela izin tertutup ($note). " +
+                "Bila ini tidak sengaja, coba lagi; bila tetap sama, tekan Masuk lewat peramban (cadangan)."
+        } else {
+            val msg = "Jendela izin Google berakhir tidak biasa ($note). Coba lagi."
+            authError = msg
+            driveSync.reportError(msg)
         }
     }
 
@@ -244,12 +244,36 @@ fun ConnectScreen(driveSync: DriveSync, bookCount: Int) {
                             },
                         )
                     }
+                } else if (syncState.browserWaiting) {
+                    PrimaryAction(
+                        text = "Menunggu izin di peramban…",
+                        enabled = false,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {},
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryAction(
+                        text = "Batalkan login peramban",
+                        enabled = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { driveSync.cancelBrowserLogin() },
+                    )
                 } else {
                     PrimaryAction(
                         text = if (signingIn) "Menunggu izin Google…" else "Masuk dengan Google",
                         enabled = !signingIn,
                         modifier = Modifier.fillMaxWidth(),
                         onClick = { signInWithGoogle() },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryAction(
+                        text = "Masuk lewat peramban (cadangan)",
+                        enabled = !signingIn,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            authError = null
+                            driveSync.signInWithBrowser()
+                        },
                     )
                 }
                 Text(
