@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
+import { chapterNavigation } from '../chapterOrder';
 import { errorMessage, loadContent, type Chapter } from '../content';
 import { exportChapterPng } from '../exportPng';
 import { fontStack } from '../fonts';
@@ -144,6 +145,7 @@ export default function FlowReader({ book, settings, onSettings, onBack }: Reade
     '--font-serif': fontStack(settings.fontFamily),
   } as React.CSSProperties;
   const onCover = current < 0;
+  const nav = chapterNavigation(current, chapters?.length ?? 0);
   const coverHasText = Boolean(cover && cover.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim());
 
   if (error) {
@@ -190,14 +192,14 @@ export default function FlowReader({ book, settings, onSettings, onBack }: Reade
             ) : (
               <article className="flow-content">
                 <p className="chapter-kicker">
-                  Bab {current + 1} dari {chapters.length}
+                  Bab {nav.number} dari {nav.total}
                 </p>
-                <h1 className="chapter-title">{chapters[current].title}</h1>
-                <div className="flow-body" onClick={onContentClick} dangerouslySetInnerHTML={{ __html: chapters[current].html }} />
-                {current < chapters.length - 1 && (
-                  <button type="button" className="next-chapter-card" onClick={() => goToChapter(current + 1)}>
+                <h1 className="chapter-title">{chapters[nav.index].title}</h1>
+                <div className="flow-body" onClick={onContentClick} dangerouslySetInnerHTML={{ __html: chapters[nav.index].html }} />
+                {nav.next !== null && (
+                  <button type="button" className="next-chapter-card" onClick={() => goToChapter(nav.next as number)}>
                     <span>Bab berikutnya</span>
-                    <strong>{chapters[current + 1].title}</strong>
+                    <strong>{chapters[nav.next].title}</strong>
                   </button>
                 )}
                 <p className="end-mark" aria-hidden="true">
@@ -207,10 +209,10 @@ export default function FlowReader({ book, settings, onSettings, onBack }: Reade
             )}
           </main>
           <BottomBar
-            onPrev={!onCover && current > 0 ? () => goToChapter(current - 1) : undefined}
-            onNext={onCover ? () => goToChapter(0) : current < chapters.length - 1 ? () => goToChapter(current + 1) : undefined}
+            onPrev={!onCover && nav.prev !== null ? () => goToChapter(nav.prev as number) : undefined}
+            onNext={onCover ? () => goToChapter(0) : nav.next !== null ? () => goToChapter(nav.next as number) : undefined}
             progress={pct}
-            center={onCover ? 'Sampul' : `Bab ${current + 1}/${chapters.length}`}
+            center={onCover ? 'Sampul' : `Bab ${nav.number}/${nav.total}`}
           />
           <TocDrawer
             open={tocOpen}

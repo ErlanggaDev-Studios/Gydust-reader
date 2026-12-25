@@ -267,6 +267,8 @@ export function disconnectGoogle(): void {
 
 /* ---------- Backup Gydust ---------- */
 
+import { orderBookChapters } from './chapterOrder';
+
 interface GydustSpan {
   start: number;
   end: number;
@@ -274,13 +276,14 @@ interface GydustSpan {
 }
 
 export interface GydustData {
-  books: { id: string; title: string; author: string; createdAt: number; updatedAt: number }[];
+  books: { id: string; title: string; author: string; volumes: { id: string }[]; createdAt: number; updatedAt: number }[];
   chapters: {
     id: string;
     bookId: string;
     title: string;
     body: string;
     spans: GydustSpan[];
+    volumeId: string | null;
     order: number;
     createdAt: number;
     updatedAt: number;
@@ -323,18 +326,29 @@ export function parseGydustBackup(rawText: string): GydustData {
   if (root.schema !== undefined && root.schema !== null && asNumber(root.schema) < 1) {
     throw new DriveError('Berkas di Google Drive bukan backup Gydust yang valid.');
   }
+  const rootVolumes = asArray(root.volumes).map(asObject);
   const books = asArray(root.books)
     .map(asObject)
     .filter((b) => asString(b.id).trim() !== '' && asNumber(b.deletedAt) <= 0)
-    .map((b) => ({
-      id: asString(b.id).trim(),
-      title: asString(b.title).trim() || 'Tanpa judul',
-      author: asString(b.author).trim(),
-      createdAt: asNumber(b.createdAt),
-      updatedAt: asNumber(b.updatedAt),
-    }));
+    .map((b) => {
+      const bookId = asString(b.id).trim();
+      // Urutan volume mengikuti urutan array di buku (sama seperti Gydust).
+      const own = asArray(b.volumes).map(asObject);
+      const source = own.length ? own : rootVolumes.filter((v) => asString(v.bookId) === bookId);
+      const volumes = source
+        .map((v) => ({ id: asString(v.id).trim() }))
+        .filter((v) => v.id !== '');
+      return {
+        id: bookId,
+        title: asString(b.title).trim() || 'Tanpa judul',
+        author: asString(b.author).trim(),
+        volumes,
+        createdAt: asNumber(b.createdAt),
+        updatedAt: asNumber(b.updatedAt),
+      };
+    });
   const bookIds = new Set(books.map((b) => b.id));
-  const chapters = asArray(root.chapters)
+  const allChapters = asArray(root.chapters)
     .map(asObject)
     .filter((c) => asString(c.id).trim() !== '' && bookIds.has(asString(c.bookId)) && asNumber(c.deletedAt) <= 0)
     .map((c) => ({
@@ -350,11 +364,16 @@ export function parseGydustBackup(rawText: string): GydustData {
           style: asString(s.style).toUpperCase(),
         }))
         .filter((s) => s.end > s.start),
+      volumeId: asString(c.volumeId).trim() || null,
       order: Math.round(asNumber(c.order)),
       createdAt: asNumber(c.createdAt),
       updatedAt: asNumber(c.updatedAt),
-    }))
-    .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+    }));
+  // Urutkan per buku dengan volume lebih dulu, sama seperti orderedChapters di Gydust.
+  const chapters: typeof allChapters = [];
+  for (const book of books) {
+    chapters.push(...orderBookChapters(allChapters.filter((c) => c.bookId === book.id), book.volumes));
+  }
   const settings = asObject(root.settings);
   const profile = asObject(settings.profile);
   const lastDoc = asString(settings.lastDocId).trim();
