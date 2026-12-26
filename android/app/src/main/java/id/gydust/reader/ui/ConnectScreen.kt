@@ -75,12 +75,12 @@ fun ConnectScreen(driveSync: DriveSync, bookCount: Int) {
             val err = driveSync.handleAuthorizationResult(act, intentData)
             authError = if (err != null) "$err ($note)" else null
         } else if (result.resultCode == Activity.RESULT_OK) {
-            val msg = "Google tidak mengirim hasil izin ($note). Coba lagi atau pakai Masuk lewat peramban (cadangan)."
+            val msg = "Google tidak mengirim hasil izin ($note). Coba lagi atau tekan Masuk dengan Google."
             authError = msg
             driveSync.reportError(msg)
         } else if (result.resultCode == Activity.RESULT_CANCELED) {
             authError = "Izin Google Drive dibatalkan atau jendela izin tertutup ($note). " +
-                "Bila ini tidak sengaja, coba lagi; bila tetap sama, tekan Masuk lewat peramban (cadangan)."
+                "Bila ini tidak sengaja, coba lagi atau tekan Masuk dengan Google (lewat peramban)."
         } else {
             val msg = "Jendela izin Google berakhir tidak biasa ($note). Coba lagi."
             authError = msg
@@ -89,8 +89,9 @@ fun ConnectScreen(driveSync: DriveSync, bookCount: Int) {
     }
 
     /**
-     * Login langsung lewat Authorization API (Google Identity), tanpa Credential Manager / ID token.
+     * Login cadangan lewat Authorization API (Google Play Services), tanpa Credential Manager / ID token.
      * Yang dibutuhkan Reader hanya access token untuk scope drive.appdata.
+     * Jalur utama ada di [DriveSync.signInWithBrowser]; jalur ini dipertahankan sebagai cadangan.
      */
     fun signInWithGoogle() {
         if (signingIn) return
@@ -225,7 +226,21 @@ fun ConnectScreen(driveSync: DriveSync, bookCount: Int) {
                 }
 
                 Spacer(Modifier.height(14.dp))
-                if (syncState.signedIn) {
+                if (syncState.browserWaiting) {
+                    PrimaryAction(
+                        text = "Menunggu izin di peramban…",
+                        enabled = false,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {},
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryAction(
+                        text = "Batalkan login peramban",
+                        enabled = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { driveSync.cancelBrowserLogin() },
+                    )
+                } else if (syncState.signedIn) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         PrimaryAction(
                             text = if (syncState.busy) "Menyinkronkan…" else "Sinkronkan sekarang",
@@ -244,36 +259,29 @@ fun ConnectScreen(driveSync: DriveSync, bookCount: Int) {
                             },
                         )
                     }
-                } else if (syncState.browserWaiting) {
-                    PrimaryAction(
-                        text = "Menunggu izin di peramban…",
-                        enabled = false,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {},
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    SecondaryAction(
-                        text = "Batalkan login peramban",
-                        enabled = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { driveSync.cancelBrowserLogin() },
-                    )
                 } else {
                     PrimaryAction(
-                        text = if (signingIn) "Menunggu izin Google…" else "Masuk dengan Google",
-                        enabled = !signingIn,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { signInWithGoogle() },
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    SecondaryAction(
-                        text = "Masuk lewat peramban (cadangan)",
+                        text = "Masuk dengan Google",
                         enabled = !signingIn,
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
                             authError = null
                             driveSync.signInWithBrowser()
                         },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryAction(
+                        text = if (signingIn) "Menunggu izin Google…" else "Coba lewat Play Services (cadangan)",
+                        enabled = !signingIn,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { signInWithGoogle() },
+                    )
+                    Text(
+                        "Login utama lewat peramban (OAuth Desktop + loopback 127.0.0.1). Login Play Services hanya cadangan bila peramban tidak bisa dipakai; jalur ini pernah gagal di sebagian HP.",
+                        color = colors.muted,
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(top = 8.dp),
                     )
                 }
                 Text(

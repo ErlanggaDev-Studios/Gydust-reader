@@ -59,13 +59,16 @@ object DriveAuth {
     const val FILE_NAME = "libratamentum.json"
 
     /**
-     * AuthorizationRequest.Builder tidak punya setServerClientId; sesuai anjuran Google,
-     * server client ID (client Web) dipasang lewat requestOfflineAccess(serverClientId).
+     * Reader hanya butuh access token di perangkat ini untuk scope drive.appdata.
+     * requestOfflineAccess(serverClientId) sengaja tidak dipakai: method itu meminta
+     * server auth code untuk refresh token di server, tidak dipakai aplikasi, dan
+     * untuk drive.appdata + client Web bisa menambah kegagalan Play Services
+     * (kode 8/13/14/17). Jalur utama login ada di [BrowserOAuth]; Authorization API
+     * ini hanya cadangan.
      */
     fun request(): AuthorizationRequest =
         AuthorizationRequest.builder()
             .setRequestedScopes(listOf(Scope(SCOPE)))
-            .requestOfflineAccess(WEB_CLIENT_ID)
             .build()
 }
 
@@ -311,7 +314,8 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
         if (token != null) {
             scope.launch { syncWithToken(token) }
         } else {
-            requestAuthorization(activity, onResolution, onError)
+            // Jalur utama login lewat peramban; setelah token didapat, sinkron berjalan.
+            signInWithBrowser()
         }
     }
 
