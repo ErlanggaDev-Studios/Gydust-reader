@@ -55,12 +55,17 @@ object DriveAuth {
     const val SCOPE = "https://www.googleapis.com/auth/drive.appdata"
     const val WEB_CLIENT_ID = "555058152873-fsbav6jrufm4ekfic2ternn9sqbgcsgd.apps.googleusercontent.com"
     /** OAuth client Desktop di project Google Cloud "Gydust" yang sama, untuk login cadangan lewat peramban. */
-    const val DESKTOP_CLIENT_ID = "555058152873-fminkkdrvm8kfl53a1jjpk5cdhvvo2ld.apps.googleusercontent.com"
+    const val DESKTOP_CLIENT_ID = "555058152873-1pbum84tleg639lbso1gsupg2ec5h3jp.apps.googleusercontent.com"
     const val FILE_NAME = "libratamentum.json"
 
+    /**
+     * AuthorizationRequest.Builder tidak punya setServerClientId; sesuai anjuran Google,
+     * server client ID (client Web) dipasang lewat requestOfflineAccess(serverClientId).
+     */
     fun request(): AuthorizationRequest =
         AuthorizationRequest.builder()
             .setRequestedScopes(listOf(Scope(SCOPE)))
+            .requestOfflineAccess(WEB_CLIENT_ID)
             .build()
 }
 
@@ -115,24 +120,49 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
     private fun missingAccessMessage(): String =
         "Akun Google ini tidak memberi izin akses Google Drive. Coba akun lain atau izinkan akses saat diminta."
 
-    /** Pesan jelas untuk kegagalan Google Authorization API. */
+    private fun statusName(code: Int): String = when (code) {
+        1 -> "SERVICE_MISSING"
+        2 -> "SERVICE_VERSION_UPDATE_REQUIRED"
+        3 -> "SERVICE_DISABLED"
+        4 -> "SIGN_IN_REQUIRED"
+        5 -> "INVALID_ACCOUNT"
+        6 -> "RESOLUTION_REQUIRED"
+        7 -> "NETWORK_ERROR"
+        8 -> "INTERNAL_ERROR"
+        10 -> "DEVELOPER_ERROR"
+        13 -> "ERROR"
+        14 -> "INTERRUPTED"
+        15 -> "TIMEOUT"
+        16 -> "CANCELED"
+        17 -> "API_NOT_CONNECTED"
+        else -> "STATUS_$code"
+    }
+
+    /** Pesan jelas untuk kegagalan Google Authorization API, selalu dengan kode status asli. */
     private fun authErrorMessage(e: Throwable): String {
         val code = (e as? ApiException)?.statusCode
-        val raw = e.localizedMessage.orEmpty()
+        val raw = e.localizedMessage?.trim().orEmpty()
+        val detail = listOfNotNull(
+            code?.let { "kode $it (${statusName(it)})" },
+            raw.takeIf { it.isNotBlank() },
+        ).joinToString(" — ")
+        fun withDetail(base: String): String = if (detail.isBlank()) base else "$base Detail: $detail."
         return when {
-            code == 16 || raw.contains("canceled", true) || raw.contains("cancelled", true) -> "Izin Google Drive dibatalkan."
+            code == 16 || raw.contains("canceled", true) || raw.contains("cancelled", true) ->
+                withDetail("Izin Google Drive dibatalkan.")
             code == 4 || raw.contains("SIGN_IN_REQUIRED", true) || raw.contains("No credentials", true) ||
                 raw.contains("no accounts", true) ->
-                "Belum ada akun Google yang bisa dipakai di perangkat ini. Tambahkan akun Google di Setelan HP, lalu coba lagi."
+                withDetail("Belum ada akun Google yang bisa dipakai di perangkat ini. Tambahkan akun Google di Setelan HP, lalu coba lagi.")
             code == 7 || code == 15 || raw.contains("NETWORK_ERROR", true) || raw.contains("timeout", true) ->
-                "Tidak bisa terhubung ke Google. Periksa internet lalu coba lagi."
-            code == 1 || code == 2 || code == 3 -> "Layanan Google Play Services tidak tersedia atau perlu diperbarui."
+                withDetail("Tidak bisa terhubung ke Google. Periksa internet lalu coba lagi.")
+            code == 1 || code == 2 || code == 3 ->
+                withDetail("Layanan Google Play Services tidak tersedia atau perlu diperbarui.")
             code == 10 || raw.contains("DEVELOPER_ERROR", true) || raw.contains("28444") ->
-                "Konfigurasi Google Cloud belum cocok (client ID Android dan SHA-1). Hubungi Putra."
+                withDetail("Konfigurasi Google Cloud belum cocok (client ID Android dan SHA-1). Hubungi Putra.")
             code == 8 || code == 13 || code == 14 || code == 17 ->
-                "Layanan Google sedang bermasalah. Coba lagi beberapa saat."
-            raw.isNotBlank() -> "Izin Google Drive gagal: $raw"
-            else -> "Izin Google Drive gagal. Coba lagi."
+                withDetail("Layanan Google sedang bermasalah. Coba lagi beberapa saat.")
+            raw.isNotBlank() -> withDetail("Izin Google Drive gagal.")
+            else -> withDetail("Izin Google Drive gagal. Coba lagi.")
         }
     }
 
@@ -188,7 +218,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                 val state = BrowserOAuth.randomState()
                 val url = BrowserOAuth.authorizeUrl(clientId, BrowserOAuth.codeChallenge(verifier), state)
                 setStatus(message = "Menunggu izin Google di peramban…")
-                val code = withContext(Dispatchers.IO) {
+                val token = withContext(Dispatchers.IO) {
                     runInterruptible {
                         BrowserOAuth.waitForCode(
                             authUrl = url,
@@ -199,12 +229,12 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                                 }
                             },
                             onCallback = { returnToApp() },
+                            exchangeCode = { code ->
+                                setStatus(message = "Menukar token Google…")
+                                BrowserOAuth.exchange(clientId, clientSecret, code, verifier)
+                            },
                         )
                     }
-                }
-                setStatus(message = "Menukar token Google…")
-                val token = withContext(Dispatchers.IO) {
-                    BrowserOAuth.exchange(clientId, clientSecret, code, verifier)
                 }
                 _state.value = _state.value.copy(browserWaiting = false)
                 acceptTokenAndSync(token)

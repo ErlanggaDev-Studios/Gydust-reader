@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -98,7 +99,10 @@ object BrowserOAuth {
 
     /**
      * Buka [authUrl] lewat [openBrowser], lalu tunggu balasan peramban di loopback.
-     * Wajib dipanggil dari thread latar. Server ditutup setelah kode didapat, gagal, atau waktu habis.
+     * Kode otorisasi langsung ditukar menjadi access token lewat [exchangeCode].
+     * Halaman peramban baru menampilkan berhasil setelah token didapat; bila gagal,
+     * halaman menampilkan gagal beserta pesan error.
+     * Wajib dipanggil dari thread latar. Server ditutup setelah token didapat, gagal, atau waktu habis.
      */
     fun waitForCode(
         authUrl: String,
@@ -106,6 +110,7 @@ object BrowserOAuth {
         openBrowser: (String) -> Unit,
         timeoutMs: Int = 300_000,
         onCallback: () -> Unit = {},
+        exchangeCode: (String) -> String,
     ): String {
         val server = ServerSocket()
         try {
@@ -167,6 +172,23 @@ object BrowserOAuth {
                         onCallback()
                         throw BrowserOAuthException("Balasan peramban tidak cocok. Coba sambungkan lagi.")
                     }
+                    val token = try {
+                        exchangeCode(code)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        val message = e.message?.takeIf { it.isNotBlank() }
+                            ?: "Google tidak mengirim token akses. Coba lagi."
+                        runCatching {
+                            writePage(
+                                connection,
+                                "Gagal menyambungkan akun",
+                                "$message Kembali ke Gydust Reader untuk mencoba lagi.",
+                            )
+                        }
+                        onCallback()
+                        throw if (e is BrowserOAuthException) e else BrowserOAuthException("Login lewat peramban gagal: $message")
+                    }
                     runCatching {
                         writePage(
                             connection,
@@ -176,7 +198,7 @@ object BrowserOAuth {
                         )
                     }
                     onCallback()
-                    return code
+                    return token
                 }
             }
             throw BrowserOAuthException("Waktu login lewat browser habis (5 menit). Coba lagi.")
@@ -202,15 +224,23 @@ object BrowserOAuth {
         }
     }
 
+    private fun escapeHtml(text: String): String = text
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+
     private fun writePage(connection: Socket, title: String, body: String, autoClose: Boolean = false) {
         val script = if (autoClose) "<script>setTimeout(function(){window.close();},1200);</script>" else ""
+        val safeTitle = escapeHtml(title)
+        val safeBody = escapeHtml(body)
         val html = """
             <!doctype html><html lang="id"><meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>$title</title>
+            <title>$safeTitle</title>
             <body style="font-family:system-ui,sans-serif;background:#F4EFE4;color:#241F18;padding:40px">
-            <h1 style="font-size:22px">$title</h1>
-            <p style="font-size:15px">$body</p>
+            <h1 style="font-size:22px">$safeTitle</h1>
+            <p style="font-size:15px">$safeBody</p>
             <p><a href="gydust-reader://oauth/done" style="font-size:15px;color:#1F6B5A;font-weight:600">Kembali ke Gydust Reader</a></p>
             $script
             </body></html>
