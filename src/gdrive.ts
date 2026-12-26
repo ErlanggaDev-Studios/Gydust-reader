@@ -9,7 +9,7 @@ import type { Book } from './types';
 
 export const DRIVE_FILE_NAME = 'libratamentum.json';
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
-const DEFAULT_WEB_CLIENT_ID = '555058152873-fsbav6jrufm4ekfic2ternn9sqbgcsgd.apps.googleusercontent.com';
+const DEFAULT_WEB_CLIENT_ID = '91905330576-bscfjfjqeg6ht6k91hjekj3tt10o0dj9.apps.googleusercontent.com';
 const TOKEN_KEY = 'gydust.reader.google.token';
 const LAST_DOC_KEY = 'gydust.reader.drive.lastDocId';
 const LAST_STATUS_KEY = 'gydust.reader.drive.status';

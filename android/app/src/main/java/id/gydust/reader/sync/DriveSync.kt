@@ -53,9 +53,9 @@ data class DriveSyncState(
 
 object DriveAuth {
     const val SCOPE = "https://www.googleapis.com/auth/drive.appdata"
-    const val WEB_CLIENT_ID = "555058152873-fsbav6jrufm4ekfic2ternn9sqbgcsgd.apps.googleusercontent.com"
-    /** OAuth client Desktop di project Google Cloud "Gydust" yang sama, untuk login cadangan lewat peramban. */
-    const val DESKTOP_CLIENT_ID = "555058152873-1pbum84tleg639lbso1gsupg2ec5h3jp.apps.googleusercontent.com"
+    const val WEB_CLIENT_ID = "91905330576-bscfjfjqeg6ht6k91hjekj3tt10o0dj9.apps.googleusercontent.com"
+    /** OAuth client Desktop di project Google Cloud "Gydust Projects" yang sama, untuk login cadangan lewat peramban. */
+    const val DESKTOP_CLIENT_ID = "91905330576-4ku4q4qaeo1jc46uekca44rgeoek3fch.apps.googleusercontent.com"
     const val FILE_NAME = "libratamentum.json"
 
     /**
