@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
         runCatching { PDFBoxResourceLoader.init(applicationContext) }
         store = ReaderStore(applicationContext)
         driveSync = DriveSync(applicationContext, store)
+        driveSync.host = java.lang.ref.WeakReference(this)
         setContent {
             val state by store.state.collectAsStateWithLifecycle()
             GydustTheme(state.settings.theme) {

@@ -2,6 +2,7 @@ package id.gydust.reader.sync
 
 import android.app.Activity
 import android.content.Context
+import androidx.browser.customtabs.CustomTabsIntent
 import android.content.Intent
 import android.content.IntentSender
 import android.net.Uri
@@ -280,9 +281,26 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
         browserLoginJob = null
     }
 
+    var host: java.lang.ref.WeakReference<android.app.Activity>? = null
+
+    /** Tab 85% layar: aplikasi tetap terlihat di belakangnya, sehingga tidak dibekukan. */
     private fun openBrowser(url: String): Boolean = runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        val plain = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = host?.get()
+        if (activity == null) {
+            context.startActivity(plain)
+        } else {
+            activity.runOnUiThread {
+                runCatching {
+                    val height = (activity.resources.displayMetrics.heightPixels * 0.85).toInt()
+                    val tab = CustomTabsIntent.Builder()
+                        .setInitialActivityHeightPx(height, CustomTabsIntent.ACTIVITY_HEIGHT_FIXED)
+                        .build()
+                    tab.intent.data = Uri.parse(url)
+                    activity.startActivityForResult(tab.intent, 1001)
+                }.onFailure { runCatching { context.startActivity(plain) } }
+            }
+        }
         true
     }.getOrDefault(false)
 
@@ -292,7 +310,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
             val intent = Intent(context, MainActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
             )
             context.startActivity(intent)
         }
