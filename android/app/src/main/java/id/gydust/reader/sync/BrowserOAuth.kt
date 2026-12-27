@@ -257,8 +257,31 @@ object BrowserOAuth {
         }
     }
 
+    /** null = refresh token ditolak. Galat lain dilempar. */
+    fun refresh(clientId: String, clientSecret: String, refreshToken: String): String? {
+        val fields = linkedMapOf("grant_type" to "refresh_token", "refresh_token" to refreshToken, "client_id" to clientId)
+        if (clientSecret.isNotBlank()) fields["client_secret"] = clientSecret
+        val body = fields.entries.joinToString("&") { (k, v) -> "${encode(k)}=${encode(v)}" }
+        val conn = URL(TOKEN_ENDPOINT).openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.connectTimeout = 20_000
+            conn.readTimeout = 45_000
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val status = conn.responseCode
+            if (status == 400 || status == 401) return null
+            if (status !in 200..299) throw IOException("Refresh gagal ($status)")
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            return (json.parseToJsonElement(text).jsonObject["access_token"] as? JsonPrimitive)?.contentOrNull
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /** Tukar kode otorisasi menjadi access token. Client secret Desktop opsional (dipakai bila ada). */
-    fun exchange(clientId: String, clientSecret: String, code: String, verifier: String): String {
+    fun exchange(clientId: String, clientSecret: String, code: String, verifier: String, onRefreshToken: (String) -> Unit = {}): String {
         val fields = linkedMapOf(
             "grant_type" to "authorization_code",
             "code" to code,
@@ -297,6 +320,10 @@ object BrowserOAuth {
                 json.parseToJsonElement(text).jsonObject["access_token"]?.let { (it as? JsonPrimitive)?.contentOrNull }
             }.getOrNull().orEmpty()
             if (access.isBlank()) throw BrowserOAuthException("Google tidak mengirim token akses. Coba lagi.")
+            val refresh = runCatching {
+                (json.parseToJsonElement(text).jsonObject["refresh_token"] as? JsonPrimitive)?.contentOrNull
+            }.getOrNull().orEmpty()
+            onRefreshToken(refresh)
             return access
         } finally {
             conn.disconnect()

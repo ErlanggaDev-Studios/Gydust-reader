@@ -74,6 +74,7 @@ object DriveAuth {
 
 class DriveSync(private val context: Context, private val store: ReaderStore) {
     private val prefs = context.getSharedPreferences("gydust-reader-drive", Context.MODE_PRIVATE)
+    private val vault = RefreshVault(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val json = Json { ignoreUnknownKeys = true }
     private var browserLoginJob: Job? = null
@@ -107,6 +108,19 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
             .putLong("tokenExpiresAt", System.currentTimeMillis() + 50 * 60 * 1000L)
             .apply()
         _state.value = _state.value.copy(signedIn = true, lastError = "")
+    }
+
+    private suspend fun refreshAccessToken(): String? {
+        val refresh = vault.read() ?: return null
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                BrowserOAuth.refresh(DriveAuth.DESKTOP_CLIENT_ID, BuildConfig.GOOGLE_CLIENT_SECRET.trim(), refresh)
+            }
+        }
+        if (result.isFailure || !isSignedIn()) return null
+        val fresh = result.getOrNull()
+        if (fresh == null) vault.clear() else saveToken(fresh)
+        return fresh
     }
 
     private fun setStatus(message: String = _state.value.lastMessage, error: String = "", busy: Boolean = false) {
@@ -194,6 +208,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                     val token = result.accessToken
                     if (!token.isNullOrBlank()) {
                         onAuthorized()
+                        vault.clear()
                         acceptTokenAndSync(token)
                     } else {
                         onError(missingAccessMessage())
@@ -234,7 +249,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                             onCallback = { returnToApp() },
                             exchangeCode = { code ->
                                 setStatus(message = "Menukar token Google…")
-                                BrowserOAuth.exchange(clientId, clientSecret, code, verifier)
+                                BrowserOAuth.exchange(clientId, clientSecret, code, verifier) { vault.write(it) }
                             },
                         )
                     }
@@ -290,6 +305,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                 setStatus(error = msg)
                 msg
             } else {
+                vault.clear()
                 acceptTokenAndSync(token)
                 null
             }
@@ -314,8 +330,10 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
         if (token != null) {
             scope.launch { syncWithToken(token) }
         } else {
-            // Jalur utama login lewat peramban; setelah token didapat, sinkron berjalan.
-            signInWithBrowser()
+            scope.launch {
+                val fresh = refreshAccessToken()
+                if (fresh != null) syncWithToken(fresh) else signInWithBrowser()
+            }
         }
     }
 
@@ -326,6 +344,14 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
         val token = tokenOrNull()
         if (token != null) {
             scope.launch { syncWithToken(token) }
+            return
+        }
+        if (vault.read() != null) {
+            scope.launch {
+                val fresh = refreshAccessToken()
+                if (fresh != null) syncWithToken(fresh)
+                else setStatus(message = "Sesi Google habis, tekan Masuk ulang.", error = "")
+            }
             return
         }
         if (activity == null) {
@@ -353,6 +379,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
     }
 
     fun disconnect() {
+        vault.clear()
         prefs.edit()
             .putBoolean("signedIn", false)
             .remove("token")
