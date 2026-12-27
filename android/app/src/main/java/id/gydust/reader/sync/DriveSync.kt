@@ -228,6 +228,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
         if (browserLoginJob?.isActive == true) return
         _state.value = _state.value.copy(browserWaiting = true, lastError = "")
         setStatus(message = "Membuka peramban untuk izin Google…")
+        val keepAlive = Intent(context, LoginService::class.java)
         browserLoginJob = scope.launch {
             try {
                 val clientId = DriveAuth.DESKTOP_CLIENT_ID
@@ -242,6 +243,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                             authUrl = url,
                             expectedState = state,
                             openBrowser = { address ->
+                                context.startService(keepAlive)
                                 if (!openBrowser(address)) {
                                     throw BrowserOAuthException("Peramban tidak bisa dibuka. Pasang peramban lalu coba lagi.")
                                 }
@@ -267,6 +269,8 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                 }
                 _state.value = _state.value.copy(browserWaiting = false, busy = false)
                 setStatus(error = msg)
+            } finally {
+                context.stopService(keepAlive)
             }
         }
     }
