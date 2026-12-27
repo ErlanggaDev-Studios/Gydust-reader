@@ -129,6 +129,7 @@ fun parseEpub(file: File, fallbackTitle: String = ""): EpubDocument {
         val doc = Jsoup.parse(String(bytes, Charsets.UTF_8))
         val body = doc.body()
         body.select("script,style,iframe,object,embed,form,input,button,textarea,select").remove()
+        ChapterSplitter.clean(body)
         val heading = body.selectFirst("h1,h2,h3")?.text()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
         val label = navMap[item.href.substringBefore('#')]
             ?: navMap[item.href.substringAfterLast('/')]

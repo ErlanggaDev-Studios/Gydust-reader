@@ -29,7 +29,7 @@ object ChapterSplitter {
     private const val DROP_SELECTOR =
         "script,style,iframe,link,meta,object,embed,form,input,button,textarea,select"
 
-    private fun clean(root: Element) {
+    fun clean(root: Element) {
         root.select(DROP_SELECTOR).remove()
         for (el in root.allElements) {
             val attrs = el.attributes().asList().toList()

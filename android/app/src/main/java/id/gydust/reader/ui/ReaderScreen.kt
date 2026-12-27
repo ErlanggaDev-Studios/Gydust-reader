@@ -118,11 +118,11 @@ private fun WebView.configureReader(isDark: Boolean) {
     setBackgroundColor(if (isDark) AndroidColor.parseColor("#111615") else AndroidColor.parseColor("#f4efe4"))
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
-    settings.allowFileAccess = true
+    settings.allowFileAccess = false
     @Suppress("DEPRECATION")
-    settings.allowFileAccessFromFileURLs = true
+    settings.allowFileAccessFromFileURLs = false
     @Suppress("DEPRECATION")
-    settings.allowUniversalAccessFromFileURLs = true
+    settings.allowUniversalAccessFromFileURLs = false
     settings.builtInZoomControls = false
     settings.displayZoomControls = false
     settings.textZoom = 100
