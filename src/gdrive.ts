@@ -376,7 +376,7 @@ export function parseGydustBackup(rawText: string): GydustData {
   }
   const settings = asObject(root.settings);
   const profile = asObject(settings.profile);
-  const lastDoc = asString(settings.lastDocId).trim();
+  const lastDoc = asString(root.readerLastDocId).trim() || asString(settings.lastDocId).trim();
   return {
     books,
     chapters,

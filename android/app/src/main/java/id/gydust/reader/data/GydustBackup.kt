@@ -17,10 +17,18 @@ data class GydustSpanDto(
 )
 
 @Serializable
+data class GydustVolumeDto(
+    val id: String = "",
+    val bookId: String = "",
+    val title: String = "",
+)
+
+@Serializable
 data class GydustBookDto(
     val id: String = "",
     val title: String = "",
     val author: String = "",
+    val volumes: List<GydustVolumeDto> = emptyList(),
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
     val deletedAt: Long? = null,
@@ -30,6 +38,7 @@ data class GydustBookDto(
 data class GydustChapterDto(
     val id: String = "",
     val bookId: String = "",
+    val volumeId: String? = null,
     val title: String = "",
     val body: String = "",
     val spans: List<GydustSpanDto> = emptyList(),
@@ -52,8 +61,10 @@ data class GydustSettingsDto(
 data class GydustBackupDto(
     val schema: Int = 1,
     val books: List<GydustBookDto> = emptyList(),
+    val volumes: List<GydustVolumeDto> = emptyList(),
     val chapters: List<GydustChapterDto> = emptyList(),
     val settings: GydustSettingsDto = GydustSettingsDto(),
+    val readerLastDocId: String? = null,
 )
 
 data class GydustData(
@@ -102,13 +113,33 @@ fun parseGydustBackup(raw: String): GydustData {
     }
     val books = dto.books.filter { it.id.isNotBlank() && it.deletedAt == null }
     val bookIds = books.map { it.id }.toSet()
-    val chapters = dto.chapters
+    val allChapters = dto.chapters
         .filter { it.id.isNotBlank() && it.bookId in bookIds && it.deletedAt == null }
-        .sortedWith(compareBy<GydustChapterDto> { it.order }.thenBy { it.createdAt })
+    val byOrder = compareBy<GydustChapterDto> { it.order }.thenBy { it.createdAt }
+    val chapters = buildList {
+        for (book in books) {
+            val bookChapters = allChapters.filter { it.bookId == book.id }
+            val ownVolumes = book.volumes.filter { it.id.isNotBlank() }
+            val volumes = ownVolumes.ifEmpty {
+                dto.volumes.filter { it.bookId == book.id && it.id.isNotBlank() }
+            }
+            val knownVolumeIds = volumes.map { it.id }.toSet()
+            for (volume in volumes) {
+                addAll(bookChapters.filter { it.volumeId == volume.id }.sortedWith(byOrder))
+            }
+            // Bab tanpa volume, atau dengan volumeId tidak dikenal, tetap ditampilkan di belakang.
+            addAll(
+                bookChapters
+                    .filter { it.volumeId.isNullOrBlank() || it.volumeId !in knownVolumeIds }
+                    .sortedWith(byOrder),
+            )
+        }
+    }
     return GydustData(
         books = books,
         chapters = chapters,
-        lastDocId = dto.settings.lastDocId?.takeIf { it.isNotBlank() },
+        lastDocId = dto.readerLastDocId?.takeIf { it.isNotBlank() }
+            ?: dto.settings.lastDocId?.takeIf { it.isNotBlank() },
         penName = dto.settings.profile.penName.trim(),
     )
 }
