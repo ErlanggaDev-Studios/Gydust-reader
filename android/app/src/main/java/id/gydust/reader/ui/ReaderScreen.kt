@@ -140,7 +140,7 @@ private fun WebView.configureReader(isDark: Boolean) {
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
 fun ReaderScreen(
     book: Book,

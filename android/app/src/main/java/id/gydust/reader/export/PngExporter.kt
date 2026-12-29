@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.text.LineBreaker
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -139,7 +140,7 @@ private fun makeLayout(text: String, spec: Spec, width: Int, fonts: Fonts): Stat
         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
         .setLineSpacing(0f, spec.lineMult)
         .setIncludePad(false)
-        .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
+        .setBreakStrategy(LineBreaker.BREAK_STRATEGY_HIGH_QUALITY)
         .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
         .build()
 }

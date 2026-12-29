@@ -1,5 +1,7 @@
 package id.gydust.reader.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,6 +44,7 @@ fun SettingsScreen(
     onSettings: (Settings) -> Unit,
 ) {
     val colors = LocalGydustColors.current
+    val context = LocalContext.current
     Column(modifier = Modifier.fillMaxSize()) {
         GydustTopBar(title = "Pengaturan", subtitle = "Tema dan tampilan bacaan")
         Column(
@@ -205,6 +209,47 @@ fun SettingsScreen(
                         fontSize = 11.5.sp,
                         modifier = Modifier.padding(top = 10.dp),
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp)
+                            .height(1.dp)
+                            .background(colors.border),
+                    )
+
+                    Text("Dukung Gydust", color = colors.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(
+                        "Gydust tetap gratis tanpa iklan. Kalau mau, kamu bisa memberi dukungan lewat Trakteer.",
+                        color = colors.muted,
+                        fontSize = 13.sp,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent)
+                            .clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://trakteer.id/erlanggadev-studio/tip?open=true")),
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Buka Trakteer",
+                            color = colors.onAccent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
