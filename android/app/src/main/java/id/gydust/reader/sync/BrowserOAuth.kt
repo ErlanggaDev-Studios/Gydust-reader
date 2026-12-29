@@ -257,8 +257,18 @@ object BrowserOAuth {
         }
     }
 
+    private fun parseTtlMs(obj: JsonObject): Long {
+        val expiresIn = (obj["expires_in"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 3600L
+        return (expiresIn - 120L).coerceAtLeast(60L) * 1000L
+    }
+
     /** null = refresh token ditolak. Galat lain dilempar. */
-    fun refresh(clientId: String, clientSecret: String, refreshToken: String): String? {
+    fun refresh(
+        clientId: String,
+        clientSecret: String,
+        refreshToken: String,
+        onExpiresInMs: (Long) -> Unit = {},
+    ): String? {
         val fields = linkedMapOf("grant_type" to "refresh_token", "refresh_token" to refreshToken, "client_id" to clientId)
         if (clientSecret.isNotBlank()) fields["client_secret"] = clientSecret
         val body = fields.entries.joinToString("&") { (k, v) -> "${encode(k)}=${encode(v)}" }
@@ -274,14 +284,24 @@ object BrowserOAuth {
             if (status == 400 || status == 401) return null
             if (status !in 200..299) throw IOException("Refresh gagal ($status)")
             val text = conn.inputStream.bufferedReader().use { it.readText() }
-            return (json.parseToJsonElement(text).jsonObject["access_token"] as? JsonPrimitive)?.contentOrNull
+            val obj = json.parseToJsonElement(text).jsonObject
+            val access = (obj["access_token"] as? JsonPrimitive)?.contentOrNull
+            if (!access.isNullOrBlank()) onExpiresInMs(parseTtlMs(obj))
+            return access
         } finally {
             conn.disconnect()
         }
     }
 
     /** Tukar kode otorisasi menjadi access token. Client secret Desktop opsional (dipakai bila ada). */
-    fun exchange(clientId: String, clientSecret: String, code: String, verifier: String, onRefreshToken: (String) -> Unit = {}): String {
+    fun exchange(
+        clientId: String,
+        clientSecret: String,
+        code: String,
+        verifier: String,
+        onRefreshToken: (String) -> Unit = {},
+        onExpiresInMs: (Long) -> Unit = {},
+    ): String {
         val fields = linkedMapOf(
             "grant_type" to "authorization_code",
             "code" to code,
@@ -316,14 +336,12 @@ object BrowserOAuth {
                 }
                 throw BrowserOAuthException("Tukar token ditolak ($status). $detail$hint")
             }
-            val access = runCatching {
-                json.parseToJsonElement(text).jsonObject["access_token"]?.let { (it as? JsonPrimitive)?.contentOrNull }
-            }.getOrNull().orEmpty()
+            val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+            val access = (obj?.get("access_token") as? JsonPrimitive)?.contentOrNull.orEmpty()
             if (access.isBlank()) throw BrowserOAuthException("Google tidak mengirim token akses. Coba lagi.")
-            val refresh = runCatching {
-                (json.parseToJsonElement(text).jsonObject["refresh_token"] as? JsonPrimitive)?.contentOrNull
-            }.getOrNull().orEmpty()
+            val refresh = (obj?.get("refresh_token") as? JsonPrimitive)?.contentOrNull.orEmpty()
             onRefreshToken(refresh)
+            if (obj != null) onExpiresInMs(parseTtlMs(obj))
             return access
         } finally {
             conn.disconnect()

@@ -293,10 +293,14 @@ fun applyGydustBackup(
     }
 
     var removed = 0
-    for (old in existingManaged.keys) {
-        if (old !in remoteIds) {
-            store.removeBook(old)
-            removed++
+    // Cegah backup kosong menghapus seluruh buku gydust-* lokal dan progres bacanya.
+    val skipPruning = data.books.isEmpty() && existingManaged.isNotEmpty()
+    if (!skipPruning) {
+        for (old in existingManaged.keys) {
+            if (old !in remoteIds) {
+                store.removeBook(old)
+                removed++
+            }
         }
     }
 

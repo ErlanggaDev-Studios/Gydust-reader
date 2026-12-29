@@ -65,7 +65,7 @@ jobs:
       - name: Check web build
         run: npm ci && npm run build
         env:
-          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || '555058152873-fsbav6jrufm4ekfic2ternn9sqbgcsgd.apps.googleusercontent.com' }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || '91905330576-bscfjfjqeg6ht6k91hjekj3tt10o0dj9.apps.googleusercontent.com' }}
 
       - name: Decode release keystore
         env:

@@ -8,6 +8,7 @@ import { listBooks, putBook, removeBook } from './db';
 import type { Book } from './types';
 
 export const DRIVE_FILE_NAME = 'libratamentum.json';
+const DRIVE_BACKUP_NAME_RE = /^libratamentum(?:-[^.]+)?\.json$/;
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const DEFAULT_WEB_CLIENT_ID = '91905330576-bscfjfjqeg6ht6k91hjekj3tt10o0dj9.apps.googleusercontent.com';
 const TOKEN_KEY = 'gydust.reader.google.token';
@@ -482,9 +483,16 @@ export function gydustBookHtml(book: GydustData['books'][number], chapters: Gydu
   return html;
 }
 
-async function applyBackupToLibrary(data: GydustData): Promise<{ changed: boolean; added: number; updated: number; bookCount: number }> {
+async function applyBackupToLibrary(data: GydustData): Promise<{
+  changed: boolean;
+  added: number;
+  updated: number;
+  bookCount: number;
+  skippedEmptyPrune: boolean;
+}> {
   const existing = await listBooks();
   const managed = existing.filter((b) => b.id.startsWith('gydust-'));
+  const skipEmptyPrune = data.books.length === 0 && managed.length > 0;
   const remoteIds = new Set<string>();
   const byBook = new Map<string, GydustData['chapters']>();
   for (const ch of data.chapters) {
@@ -524,10 +532,14 @@ async function applyBackupToLibrary(data: GydustData): Promise<{ changed: boolea
       else added += 1;
     }
   }
-  for (const old of managed) {
-    if (!remoteIds.has(old.id)) {
-      await removeBook(old.id);
-      clearProgress(old.id);
+  let removed = 0;
+  if (!skipEmptyPrune) {
+    for (const old of managed) {
+      if (!remoteIds.has(old.id)) {
+        await removeBook(old.id);
+        clearProgress(old.id);
+        removed += 1;
+      }
     }
   }
 
@@ -558,7 +570,13 @@ async function applyBackupToLibrary(data: GydustData): Promise<{ changed: boolea
     }
   }
 
-  return { changed: added + updated > 0 || managed.some((b) => !remoteIds.has(b.id)), added, updated, bookCount: data.books.length };
+  return {
+    changed: added + updated + removed > 0,
+    added,
+    updated,
+    bookCount: skipEmptyPrune ? managed.length : data.books.length,
+    skippedEmptyPrune: skipEmptyPrune,
+  };
 }
 
 /* ---------- Drive API ---------- */
@@ -620,15 +638,26 @@ export function syncDrive(userInitiated = false): Promise<{ changed: boolean; ok
     }
     setState({ busy: true, connected: true, signedIn: true, error: '', message: 'Menyinkronkan…' });
     try {
-      const q = encodeURIComponent(`name='${DRIVE_FILE_NAME}' and trashed=false`);
-      const fields = encodeURIComponent('files(id,modifiedTime)');
+      const q = encodeURIComponent(
+        `(name='${DRIVE_FILE_NAME}' or (name contains 'libratamentum-' and name contains '.json')) and trashed=false`,
+      );
+      const fields = encodeURIComponent('files(id,name,modifiedTime,trashed)');
       const order = encodeURIComponent('modifiedTime desc');
       const listing = (await fetchJson(
         `${DRIVE_API}?spaces=appDataFolder&q=${q}&fields=${fields}&orderBy=${order}&pageSize=20`,
         token.accessToken,
         'Cari berkas di Google Drive',
-      )) as { files?: { id?: string }[] };
-      const first = (listing.files ?? []).find((f) => typeof f.id === 'string' && f.id);
+      )) as { files?: { id?: string; name?: string; modifiedTime?: string; trashed?: boolean }[] };
+      const first = (listing.files ?? [])
+        .filter(
+          (f): f is { id: string; name: string; modifiedTime?: string; trashed?: boolean } =>
+            typeof f.id === 'string' &&
+            f.id.length > 0 &&
+            typeof f.name === 'string' &&
+            DRIVE_BACKUP_NAME_RE.test(f.name) &&
+            f.trashed !== true,
+        )
+        .sort((a, b) => (Date.parse(b.modifiedTime ?? '') || 0) - (Date.parse(a.modifiedTime ?? '') || 0))[0];
       const stamp = Date.now();
       if (!first?.id) {
         const message = 'Belum ada backup Gydust di Google Drive akun ini.';
@@ -639,9 +668,11 @@ export function syncDrive(userInitiated = false): Promise<{ changed: boolean; ok
       const raw = await fetchText(`${DRIVE_API}/${first.id}?alt=media`, token.accessToken, 'Unduh dari Google Drive');
       const data = parseGydustBackup(raw);
       const result = await applyBackupToLibrary(data);
-      const message = result.bookCount === 0
-        ? 'Backup Gydust belum berisi buku.'
-        : `Tersinkron. ${result.bookCount} buku tersedia di Pustaka.`;
+      const message = result.skippedEmptyPrune
+        ? 'Backup di Google Drive kosong; buku lokal dipertahankan.'
+        : result.bookCount === 0
+          ? 'Backup Gydust belum berisi buku.'
+          : `Tersinkron. ${result.bookCount} buku tersedia di Pustaka.`;
       rememberStatus(stamp, result.bookCount, message);
       setState({ busy: false, connected: true, signedIn: true, lastSyncAt: stamp, bookCount: result.bookCount, error: '', message });
       return { changed: result.changed, ok: true };

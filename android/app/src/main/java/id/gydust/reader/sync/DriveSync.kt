@@ -39,6 +39,7 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.util.Date
 import java.util.Locale
 
@@ -102,25 +103,31 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
         return token.takeIf { it.isNotBlank() && expiresAt > System.currentTimeMillis() + 30_000 }
     }
 
-    private fun saveToken(token: String) {
+    private fun saveToken(token: String, ttlMs: Long = DEFAULT_TOKEN_TTL_MS) {
         prefs.edit()
             .putBoolean("signedIn", true)
             .putString("token", token)
-            .putLong("tokenExpiresAt", System.currentTimeMillis() + 50 * 60 * 1000L)
+            .putLong("tokenExpiresAt", System.currentTimeMillis() + ttlMs)
             .apply()
         _state.value = _state.value.copy(signedIn = true, lastError = "")
     }
 
     private suspend fun refreshAccessToken(): String? {
         val refresh = vault.read() ?: return null
+        var ttlMs = DEFAULT_TOKEN_TTL_MS
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                BrowserOAuth.refresh(DriveAuth.DESKTOP_CLIENT_ID, BuildConfig.GOOGLE_CLIENT_SECRET.trim(), refresh)
+                BrowserOAuth.refresh(
+                    DriveAuth.DESKTOP_CLIENT_ID,
+                    BuildConfig.GOOGLE_CLIENT_SECRET.trim(),
+                    refresh,
+                    onExpiresInMs = { ttlMs = it },
+                )
             }
         }
         if (result.isFailure || !isSignedIn()) return null
         val fresh = result.getOrNull()
-        if (fresh == null) vault.clear() else saveToken(fresh)
+        if (fresh == null) vault.clear() else saveToken(fresh, ttlMs)
         return fresh
     }
 
@@ -130,8 +137,8 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
     }
 
     /** Dipanggil setelah token dari Authorization API diterima. */
-    fun acceptTokenAndSync(token: String) {
-        saveToken(token)
+    fun acceptTokenAndSync(token: String, ttlMs: Long = DEFAULT_TOKEN_TTL_MS) {
+        saveToken(token, ttlMs)
         scope.launch { syncWithToken(token) }
     }
 
@@ -238,6 +245,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                 val state = BrowserOAuth.randomState()
                 val url = BrowserOAuth.authorizeUrl(clientId, BrowserOAuth.codeChallenge(verifier), state)
                 setStatus(message = "Menunggu izin Google di peramban…")
+                var tokenTtlMs = DEFAULT_TOKEN_TTL_MS
                 val token = withContext(Dispatchers.IO) {
                     runInterruptible {
                         BrowserOAuth.waitForCode(
@@ -252,13 +260,20 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                             onCallback = { returnToApp() },
                             exchangeCode = { code ->
                                 setStatus(message = "Menukar token Google…")
-                                BrowserOAuth.exchange(clientId, clientSecret, code, verifier) { vault.write(it) }
+                                BrowserOAuth.exchange(
+                                    clientId,
+                                    clientSecret,
+                                    code,
+                                    verifier,
+                                    onRefreshToken = { vault.write(it) },
+                                    onExpiresInMs = { tokenTtlMs = it },
+                                )
                             },
                         )
                     }
                 }
                 _state.value = _state.value.copy(browserWaiting = false)
-                acceptTokenAndSync(token)
+                acceptTokenAndSync(token, tokenTtlMs)
             } catch (e: CancellationException) {
                 _state.value = _state.value.copy(browserWaiting = false, busy = false)
                 setStatus(message = "Login lewat peramban dibatalkan.", error = "")
@@ -486,19 +501,30 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
     }
 
     private fun findFileId(token: String): String? {
-        val q = URLEncoder.encode("name='${DriveAuth.FILE_NAME}' and trashed=false", "UTF-8")
-        val fields = URLEncoder.encode("files(id,modifiedTime)", "UTF-8")
+        val q = URLEncoder.encode("name contains 'libratamentum' and trashed = false", "UTF-8")
+        val fields = URLEncoder.encode("files(id,name,modifiedTime,trashed)", "UTF-8")
         val order = URLEncoder.encode("modifiedTime desc", "UTF-8")
-        val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=$q&fields=$fields&orderBy=$order&pageSize=20"
+        val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=$q&fields=$fields&orderBy=$order&pageSize=50"
         val body = httpGet(token, url)
         val root = json.parseToJsonElement(body).jsonObject
         val files = root["files"] as? JsonArray ?: return null
+        var bestId: String? = null
+        var bestTime = Long.MIN_VALUE
         for (item in files) {
             val obj = item.jsonObject
-            val id = obj["id"]?.jsonPrimitive?.content
-            if (!id.isNullOrBlank()) return id
+            val id = obj["id"]?.jsonPrimitive?.content ?: continue
+            val name = obj["name"]?.jsonPrimitive?.content ?: continue
+            val trashed = obj["trashed"]?.jsonPrimitive?.content == "true"
+            if (id.isBlank() || trashed || !BACKUP_FILE_PATTERN.matches(name)) continue
+            val modifiedAt = obj["modifiedTime"]?.jsonPrimitive?.content
+                ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+                ?: 0L
+            if (bestId == null || modifiedAt > bestTime) {
+                bestId = id
+                bestTime = modifiedAt
+            }
         }
-        return null
+        return bestId
     }
 
     private fun downloadFile(token: String, id: String): String {
@@ -529,6 +555,11 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
         } finally {
             conn.disconnect()
         }
+    }
+
+    companion object {
+        private const val DEFAULT_TOKEN_TTL_MS = 50 * 60 * 1000L
+        private val BACKUP_FILE_PATTERN = Regex("^libratamentum(?:-[^.]+)?\\.json$")
     }
 }
 
