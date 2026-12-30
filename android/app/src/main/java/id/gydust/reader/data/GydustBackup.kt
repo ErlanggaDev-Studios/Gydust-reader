@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.jsoup.Jsoup
 import java.io.File
 import java.util.Locale
 
@@ -21,6 +22,7 @@ data class GydustVolumeDto(
     val id: String = "",
     val bookId: String = "",
     val title: String = "",
+    val order: Int = 0,
 )
 
 @Serializable
@@ -42,6 +44,8 @@ data class GydustChapterDto(
     val title: String = "",
     val body: String = "",
     val spans: List<GydustSpanDto> = emptyList(),
+    /** Cadangan web lama menandai isi Markdown dengan flag ini dan tanpa spans. */
+    val markdown: Boolean = false,
     val order: Int = 0,
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
@@ -63,6 +67,8 @@ data class GydustBackupDto(
     val books: List<GydustBookDto> = emptyList(),
     val volumes: List<GydustVolumeDto> = emptyList(),
     val chapters: List<GydustChapterDto> = emptyList(),
+    /** Cadangan web lama menyimpan bab di array "docs", bukan "chapters". */
+    val docs: List<GydustChapterDto> = emptyList(),
     val settings: GydustSettingsDto = GydustSettingsDto(),
     val readerLastDocId: String? = null,
 )
@@ -94,7 +100,7 @@ fun parseGydustBackup(raw: String): GydustData {
     }
     val root = element as? JsonObject
         ?: throw ImportException("Berkas di Google Drive bukan backup Gydust yang valid.")
-    if (root["books"] !is JsonArray && root["chapters"] !is JsonArray) {
+    if (root["books"] !is JsonArray && root["chapters"] !is JsonArray && root["docs"] !is JsonArray) {
         throw ImportException("Berkas di Google Drive bukan backup Gydust yang valid.")
     }
     // Terima backup dari versi Gydust yang lebih baru: schema boleh berapa pun selama >= 1.
@@ -111,17 +117,33 @@ fun parseGydustBackup(raw: String): GydustData {
     } catch (_: Throwable) {
         throw ImportException("Berkas di Google Drive bukan backup Gydust yang valid.")
     }
-    val books = dto.books.filter { it.id.isNotBlank() && it.deletedAt == null }
+    // Format web lama: buku di "books", bab di "docs", volume di array "volumes" terpisah.
+    // Format baru (Android) memakai "chapters" dan volume di dalam buku. Pilih sesuai bentuk berkas.
+    val legacyWeb = root["chapters"] !is JsonArray && root["docs"] is JsonArray
+    val books = dto.books
+        .filter { it.id.isNotBlank() && (it.deletedAt == null || it.deletedAt <= 0) }
+        .map { book ->
+            if (!legacyWeb || book.volumes.isNotEmpty()) book
+            else {
+                val legacyVolumes = dto.volumes
+                    .filter { it.bookId == book.id && it.id.isNotBlank() }
+                    .sortedBy { it.order }
+                if (legacyVolumes.isEmpty()) book else book.copy(volumes = legacyVolumes)
+            }
+        }
     val bookIds = books.map { it.id }.toSet()
-    val allChapters = dto.chapters
-        .filter { it.id.isNotBlank() && it.bookId in bookIds && it.deletedAt == null }
+    val sourceChapters = if (legacyWeb) dto.docs else dto.chapters
+    val allChapters = sourceChapters
+        .filter { it.id.isNotBlank() && it.bookId in bookIds && (it.deletedAt == null || it.deletedAt <= 0) }
     val byOrder = compareBy<GydustChapterDto> { it.order }.thenBy { it.createdAt }
     val chapters = buildList {
         for (book in books) {
             val bookChapters = allChapters.filter { it.bookId == book.id }
             val ownVolumes = book.volumes.filter { it.id.isNotBlank() }
             val volumes = ownVolumes.ifEmpty {
-                dto.volumes.filter { it.bookId == book.id && it.id.isNotBlank() }
+                dto.volumes
+                    .filter { it.bookId == book.id && it.id.isNotBlank() }
+                    .sortedBy { it.order }
             }
             val knownVolumeIds = volumes.map { it.id }.toSet()
             for (volume in volumes) {
@@ -170,6 +192,12 @@ private fun renderInline(text: String, startOffset: Int, bold: BooleanArray, ita
 
 /** Ubah bab Gydust (teks polos + spans) menjadi HTML; heading memakai h3 agar tidak memicu pemecah bab. */
 fun gydustChapterHtml(chapter: GydustChapterDto): String {
+    if (chapter.markdown && chapter.spans.isEmpty() && chapter.body.isNotBlank()) {
+        // Bab Markdown dari web lama: ubah ke HTML, lalu turunkan heading agar tidak memecah bab.
+        val doc = Jsoup.parseBodyFragment(markdownToHtml(chapter.body))
+        doc.select("h1, h2").tagName("h3")
+        return doc.body().html().ifBlank { "<p>Bab ini belum berisi teks.</p>" }
+    }
     val body = chapter.body
     val n = body.length
     val bold = BooleanArray(n)
@@ -279,6 +307,12 @@ fun applyGydustBackup(
             runCatching { file.readText(Charsets.UTF_8) != html }.getOrDefault(true)
         if (changed) file.writeBytes(bytes)
         val author = dto.author.trim().ifEmpty { data.penName }
+        val previous = existing.firstOrNull { it.id == id }
+        val revision = when {
+            previous == null -> 1L
+            changed -> previous.revision + 1L
+            else -> previous.revision
+        }
         val book = Book(
             id = id,
             title = dto.title.trim().ifEmpty { "Tanpa judul" },
@@ -287,6 +321,7 @@ fun applyGydustBackup(
             size = bytes.size.toLong(),
             addedAt = (dto.updatedAt.takeIf { it > 0 } ?: dto.createdAt.takeIf { it > 0 } ?: now),
             fileName = fileName,
+            revision = revision,
         )
         remoteIds += id
         store.upsertBook(book)

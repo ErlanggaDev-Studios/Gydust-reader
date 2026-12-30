@@ -22,6 +22,8 @@ data class Book(
     val size: Long,
     val addedAt: Long,
     val fileName: String,
+    /** Naik saat isi buku dari sync berubah, supaya pembaca yang terbuka tahu harus memuat ulang. */
+    val revision: Long = 0L,
 )
 
 @Serializable

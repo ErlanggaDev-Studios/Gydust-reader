@@ -167,6 +167,7 @@ fun ReaderScreen(
     var current by remember(book.id) { mutableIntStateOf(0) } // -1 = sampul (khusus flow)
     var pct by remember(book.id) { mutableIntStateOf(0) }
     var scrollForReload by remember(book.id) { mutableStateOf(0.0) }
+    var contentRevision by remember(book.id) { mutableIntStateOf(0) }
 
     var epubWebView by remember(book.id) { mutableStateOf<WebView?>(null) }
 
@@ -187,22 +188,38 @@ fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(book.id) {
-        loading = true
-        error = null
-        flowContent = null
-        epubDoc = null
-        pdfPageCount = 0
-        pdfBitmap = null
+    LaunchedEffect(book.id, book.revision) {
+        val hasLoadedContent = flowContent != null || epubDoc != null || pdfPageCount > 0
+        val refresh = hasLoadedContent
+        // Saat isi buku diperbarui sync, simpan posisi baca yang sedang terbuka.
+        val keepChapter = current
+        val keepScroll = scrollForReload
+        val keepPdfPage = pdfPage
+        if (!refresh) {
+            loading = true
+            error = null
+            flowContent = null
+            epubDoc = null
+            pdfPageCount = 0
+            pdfBitmap = null
+        } else {
+            saver.flush()
+            error = null
+        }
         try {
             when {
                 isEpub -> {
                     val doc = withContext(Dispatchers.IO) { parseEpub(store.bookFile(book), book.title) }
                     val saved = initialProgress
-                    val startChapter = (saved?.chapter ?: 0).coerceIn(0, doc.chapters.size - 1)
+                    val startChapter = if (refresh) {
+                        keepChapter.coerceIn(0, doc.chapters.size - 1)
+                    } else {
+                        (saved?.chapter ?: 0).coerceIn(0, doc.chapters.size - 1)
+                    }
+                    val startScroll = if (refresh) keepScroll else (saved?.scroll ?: 0.0)
                     epubDoc = doc
                     current = startChapter
-                    scrollForReload = (saved?.scroll ?: 0.0).coerceIn(0.0, 1.0)
+                    scrollForReload = startScroll.coerceIn(0.0, 1.0)
                     pct = (scrollForReload * 100).roundToInt()
                 }
                 isPdf -> {
@@ -223,28 +240,42 @@ fun ReaderScreen(
                     }
                     if (count <= 0) throw IllegalStateException("PDF tidak punya halaman yang bisa dibaca.")
                     pdfPageCount = count
-                    val startPage = (initialProgress?.page ?: 0).coerceIn(0, count - 1)
+                    val startPage = if (refresh) {
+                        keepPdfPage.coerceIn(0, count - 1)
+                    } else {
+                        (initialProgress?.page ?: 0).coerceIn(0, count - 1)
+                    }
                     pdfPage = startPage
                     pct = (((startPage + 1).toFloat() / count) * 100).roundToInt()
+                    if (refresh) saver.schedule(Progress(page = startPage))
                 }
                 else -> {
                     val content = withContext(Dispatchers.IO) { loadBookContent(store.bookFile(book), book.format) }
                     val saved = initialProgress
                     val hasSaved = saved?.chapter != null && saved.chapter!! >= 0
-                    val start = if (hasSaved && content.chapters.isNotEmpty()) {
-                        saved!!.chapter!!.coerceIn(0, content.chapters.size - 1)
-                    } else {
-                        if (content.cover != null) -1 else 0
+                    val start = when {
+                        refresh -> when {
+                            keepChapter < 0 && content.cover != null -> -1
+                            content.chapters.isEmpty() -> 0
+                            else -> keepChapter.coerceIn(0, content.chapters.size - 1)
+                        }
+                        hasSaved && content.chapters.isNotEmpty() ->
+                            saved!!.chapter!!.coerceIn(0, content.chapters.size - 1)
+                        else -> if (content.cover != null) -1 else 0
                     }
                     flowContent = content
                     current = start
-                    scrollForReload = if (start >= 0) (saved?.scroll ?: 0.0).coerceIn(0.0, 1.0) else 0.0
+                    scrollForReload = if (start >= 0) {
+                        (if (refresh) keepScroll else (saved?.scroll ?: 0.0)).coerceIn(0.0, 1.0)
+                    } else 0.0
                     pct = if (start < 0 || content.chapters.isEmpty()) 0 else ((start + scrollForReload) / content.chapters.size * 100).roundToInt()
                     if (start >= 0) {
                         saver.schedule(Progress(chapter = start, scroll = scrollForReload))
+                        if (refresh) saver.flush()
                     }
                 }
             }
+            contentRevision++
             loading = false
         } catch (e: Throwable) {
             error = when {
@@ -258,7 +289,7 @@ fun ReaderScreen(
     }
 
     // Render halaman PDF saat halaman atau lebar berubah.
-    LaunchedEffect(isPdf, pdfPage, pdfPageCount, pdfWidthPx, settings.fontSize) {
+    LaunchedEffect(isPdf, pdfPage, pdfPageCount, pdfWidthPx, settings.fontSize, contentRevision) {
         if (!isPdf || pdfPageCount <= 0 || pdfWidthPx <= 0) return@LaunchedEffect
         pdfRendering = true
         val file = store.bookFile(book)
@@ -397,7 +428,7 @@ fun ReaderScreen(
                     error != null -> ReaderStateView(loading = false, message = error ?: "", onBack = onBack)
                     isEpub && epubDoc != null -> {
                         val doc = epubDoc!!
-                        val webKey = "epub-${book.id}-${settings.theme.name}-${settings.fontSize}-${settings.fontFamily}"
+                        val webKey = "epub-${book.id}-$contentRevision-${settings.theme.name}-${settings.fontSize}-${settings.fontFamily}"
                         val html = remember(webKey) {
                             epubBookHtml(doc, settings, scrollForReload, current)
                         }
@@ -432,7 +463,7 @@ fun ReaderScreen(
                     }
                     !isEpub && !isPdf && flowContent != null -> {
                         val chapter = if (onCover) -1 else current.coerceIn(0, (flowChapters.size - 1).coerceAtLeast(0))
-                        val webKey = "flow-${book.id}-$chapter-${settings.theme.name}-${settings.fontSize}-${settings.fontFamily}"
+                        val webKey = "flow-${book.id}-$contentRevision-$chapter-${settings.theme.name}-${settings.fontSize}-${settings.fontFamily}"
                         val html = remember(webKey) {
                             if (chapter < 0) {
                                 flowCoverHtml(book, flowContent?.cover, settings)

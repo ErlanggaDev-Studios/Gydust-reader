@@ -80,6 +80,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val json = Json { ignoreUnknownKeys = true }
     private var browserLoginJob: Job? = null
+    private val stateLock = Any()
 
     private val _state = MutableStateFlow(
         DriveSyncState(
@@ -91,49 +92,105 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
     )
     val state: StateFlow<DriveSyncState> = _state.asStateFlow()
 
-    fun isSignedIn(): Boolean = prefs.getBoolean("signedIn", false)
+    private sealed interface RefreshResult {
+        data class Success(val token: String) : RefreshResult
+        data object Expired : RefreshResult
+        data class Failed(val message: String) : RefreshResult
+    }
+
+    /** Status login dan sync hanya dibaca dari StateFlow agar tidak menyimpang dari prefs. */
+    fun isSignedIn(): Boolean = _state.value.signedIn
+
+    /** Satu-satunya pintu ubah state: StateFlow dan field persisten selalu diperbarui bersama. */
+    private fun updateState(transform: (DriveSyncState) -> DriveSyncState): DriveSyncState {
+        synchronized(stateLock) {
+            val next = transform(_state.value)
+            prefs.edit()
+                .putBoolean("signedIn", next.signedIn)
+                .putLong("lastSyncAt", next.lastSyncAt)
+                .putString("lastMessage", next.lastMessage)
+                .putInt("bookCount", next.bookCount)
+                .apply()
+            _state.value = next
+            return next
+        }
+    }
+
+    private fun setError(message: String) {
+        updateState { it.copy(busy = false, lastMessage = "", lastError = message) }
+    }
 
     fun reportError(message: String) {
-        setStatus(error = message, busy = false)
+        setError(message)
+    }
+
+    private fun clearToken() {
+        prefs.edit().remove("token").putLong("tokenExpiresAt", 0L).apply()
     }
 
     private fun tokenOrNull(): String? {
         val token = prefs.getString("token", "").orEmpty()
         val expiresAt = prefs.getLong("tokenExpiresAt", 0L)
-        return token.takeIf { it.isNotBlank() && expiresAt > System.currentTimeMillis() + 30_000 }
+        val valid = token.isNotBlank() && expiresAt > System.currentTimeMillis() + 30_000
+        if (!valid && (token.isNotBlank() || expiresAt != 0L)) clearToken()
+        return token.takeIf { valid }
     }
 
     private fun saveToken(token: String, ttlMs: Long = DEFAULT_TOKEN_TTL_MS) {
         prefs.edit()
-            .putBoolean("signedIn", true)
             .putString("token", token)
             .putLong("tokenExpiresAt", System.currentTimeMillis() + ttlMs)
             .apply()
-        _state.value = _state.value.copy(signedIn = true, lastError = "")
+        updateState { it.copy(signedIn = true, browserWaiting = false, lastError = "") }
     }
 
-    private suspend fun refreshAccessToken(): String? {
-        val refresh = vault.read() ?: return null
+    /** Token kedaluwarsa dan tidak bisa diperpanjang: sesi ditutup konsisten di StateFlow dan token. */
+    private fun markSessionExpired(message: String) {
+        clearToken()
+        vault.clear()
+        updateState {
+            it.copy(
+                signedIn = false,
+                busy = false,
+                browserWaiting = false,
+                lastMessage = "",
+                lastError = message,
+            )
+        }
+    }
+
+    private suspend fun refreshAccessToken(): RefreshResult {
+        if (!isSignedIn()) return RefreshResult.Expired
+        val refresh = vault.read() ?: return RefreshResult.Expired
         var ttlMs = DEFAULT_TOKEN_TTL_MS
         val result = withContext(Dispatchers.IO) {
-            runCatching {
-                BrowserOAuth.refresh(
-                    DriveAuth.DESKTOP_CLIENT_ID,
-                    BuildConfig.GOOGLE_CLIENT_SECRET.trim(),
-                    refresh,
-                    onExpiresInMs = { ttlMs = it },
+            try {
+                Result.success(
+                    BrowserOAuth.refresh(
+                        DriveAuth.DESKTOP_CLIENT_ID,
+                        BuildConfig.GOOGLE_CLIENT_SECRET.trim(),
+                        refresh,
+                        onExpiresInMs = { ttlMs = it },
+                    )
                 )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Result.failure(e)
             }
         }
-        if (result.isFailure || !isSignedIn()) return null
+        if (!isSignedIn()) return RefreshResult.Expired
+        if (result.isFailure) {
+            val error = result.exceptionOrNull() ?: IOException("Refresh gagal")
+            return RefreshResult.Failed(friendlyMessage(error))
+        }
         val fresh = result.getOrNull()
-        if (fresh == null) vault.clear() else saveToken(fresh, ttlMs)
-        return fresh
-    }
-
-    private fun setStatus(message: String = _state.value.lastMessage, error: String = "", busy: Boolean = false) {
-        _state.value = _state.value.copy(busy = busy, lastMessage = message, lastError = error)
-        prefs.edit().putString("lastMessage", message).apply()
+        if (fresh == null) {
+            vault.clear()
+            return RefreshResult.Expired
+        }
+        saveToken(fresh, ttlMs)
+        return RefreshResult.Success(fresh)
     }
 
     /** Dipanggil setelah token dari Authorization API diterima. */
@@ -207,7 +264,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                 if (result.hasResolution()) {
                     val pending = result.pendingIntent
                     if (pending != null) {
-                        setStatus(message = "Menunggu izin Google Drive…")
+                        updateState { it.copy(busy = false, lastMessage = "Menunggu izin Google Drive…", lastError = "") }
                         onResolution(pending.intentSender)
                     } else {
                         onError("Google Drive tidak memberi jendela izin. Coba lagi.")
@@ -234,8 +291,16 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
      */
     fun signInWithBrowser() {
         if (browserLoginJob?.isActive == true) return
-        _state.value = _state.value.copy(browserWaiting = true, lastError = "")
-        setStatus(message = "Membuka peramban untuk izin Google…")
+        clearToken()
+        updateState {
+            it.copy(
+                signedIn = false,
+                busy = false,
+                browserWaiting = true,
+                lastError = "",
+                lastMessage = "Membuka peramban untuk izin Google…",
+            )
+        }
         val keepAlive = Intent(context, LoginService::class.java)
         browserLoginJob = scope.launch {
             try {
@@ -244,7 +309,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                 val verifier = BrowserOAuth.codeVerifier()
                 val state = BrowserOAuth.randomState()
                 val url = BrowserOAuth.authorizeUrl(clientId, BrowserOAuth.codeChallenge(verifier), state)
-                setStatus(message = "Menunggu izin Google di peramban…")
+                updateState { it.copy(busy = false, lastMessage = "Menunggu izin Google di peramban…", lastError = "") }
                 var tokenTtlMs = DEFAULT_TOKEN_TTL_MS
                 val token = withContext(Dispatchers.IO) {
                     runInterruptible {
@@ -259,7 +324,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                             },
                             onCallback = { returnToApp() },
                             exchangeCode = { code ->
-                                setStatus(message = "Menukar token Google…")
+                                updateState { it.copy(busy = false, lastMessage = "Menukar token Google…", lastError = "") }
                                 BrowserOAuth.exchange(
                                     clientId,
                                     clientSecret,
@@ -272,19 +337,22 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                         )
                     }
                 }
-                _state.value = _state.value.copy(browserWaiting = false)
                 acceptTokenAndSync(token, tokenTtlMs)
             } catch (e: CancellationException) {
-                _state.value = _state.value.copy(browserWaiting = false, busy = false)
-                setStatus(message = "Login lewat peramban dibatalkan.", error = "")
+                updateState {
+                    if (it.browserWaiting) {
+                        it.copy(browserWaiting = false, busy = false, lastMessage = "Login lewat peramban dibatalkan.", lastError = "")
+                    } else {
+                        it.copy(browserWaiting = false, busy = false)
+                    }
+                }
                 throw e
             } catch (e: Throwable) {
                 val msg = when (e) {
                     is BrowserOAuthException -> e.message ?: "Login lewat peramban gagal. Coba lagi."
                     else -> "Login lewat peramban gagal: ${e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName}"
                 }
-                _state.value = _state.value.copy(browserWaiting = false, busy = false)
-                setStatus(error = msg)
+                updateState { it.copy(browserWaiting = false, busy = false, lastMessage = "", lastError = msg) }
             } finally {
                 context.stopService(keepAlive)
             }
@@ -339,7 +407,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
             val token = result.accessToken
             if (token.isNullOrBlank()) {
                 val msg = missingAccessMessage()
-                setStatus(error = msg)
+                setError(msg)
                 msg
             } else {
                 vault.clear()
@@ -348,7 +416,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
             }
         } catch (e: Throwable) {
             val msg = authErrorMessage(e)
-            setStatus(error = msg)
+            setError(msg)
             msg
         }
     }
@@ -368,13 +436,16 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
             scope.launch { syncWithToken(token) }
         } else {
             scope.launch {
-                val fresh = refreshAccessToken()
-                if (fresh != null) syncWithToken(fresh) else signInWithBrowser()
+                when (val refreshed = refreshAccessToken()) {
+                    is RefreshResult.Success -> syncWithToken(refreshed.token)
+                    is RefreshResult.Expired -> if (isSignedIn()) signInWithBrowser()
+                    is RefreshResult.Failed -> if (isSignedIn()) setError(refreshed.message)
+                }
             }
         }
     }
 
-    /** Tarik otomatis tanpa jendela izin. Bila sesi habis, hanya pasang status pasif. */
+    /** Tarik otomatis tanpa jendela izin. Bila sesi habis, status login ikut ditutup dan pesan pasif dipasang. */
     fun silentPull(activity: Activity?) {
         if (!isSignedIn()) return
         if (_state.value.busy) return
@@ -385,83 +456,119 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
         }
         if (vault.read() != null) {
             scope.launch {
-                val fresh = refreshAccessToken()
-                if (fresh != null) syncWithToken(fresh)
-                else setStatus(message = "Sesi Google habis, tekan Masuk ulang.", error = "")
+                when (val refreshed = refreshAccessToken()) {
+                    is RefreshResult.Success -> syncWithToken(refreshed.token)
+                    is RefreshResult.Expired -> if (isSignedIn()) {
+                        markSessionExpired("Sesi Google habis, tekan Masuk ulang.")
+                    }
+                    is RefreshResult.Failed -> if (isSignedIn()) {
+                        updateState { it.copy(busy = false, lastMessage = refreshed.message, lastError = "") }
+                    }
+                }
             }
             return
         }
         if (activity == null) {
-            setStatus(message = "Sesi Google habis, tekan Masuk ulang.", error = "")
+            if (isSignedIn()) markSessionExpired("Sesi Google habis, tekan Masuk ulang.")
             return
         }
         Identity.getAuthorizationClient(activity)
             .authorize(DriveAuth.request())
             .addOnSuccessListener { result ->
+                if (!isSignedIn()) return@addOnSuccessListener
                 if (result.hasResolution()) {
-                    setStatus(message = "Sesi Google habis, tekan Masuk ulang.", error = "")
+                    markSessionExpired("Sesi Google habis, tekan Masuk ulang.")
                 } else {
                     val fresh = result.accessToken
                     if (!fresh.isNullOrBlank()) {
                         saveToken(fresh)
                         scope.launch { syncWithToken(fresh) }
                     } else {
-                        setStatus(message = "Sesi Google habis, tekan Masuk ulang.", error = "")
+                        markSessionExpired("Sesi Google habis, tekan Masuk ulang.")
                     }
                 }
             }
             .addOnFailureListener {
-                setStatus(message = "Sesi Google habis, tekan Masuk ulang.", error = "")
+                if (isSignedIn()) markSessionExpired("Sesi Google habis, tekan Masuk ulang.")
             }
     }
 
     fun disconnect() {
+        cancelBrowserLogin()
         vault.clear()
         prefs.edit()
-            .putBoolean("signedIn", false)
             .remove("token")
             .putLong("tokenExpiresAt", 0L)
             .remove("lastAppliedDocId")
             .apply()
-        cancelBrowserLogin()
-        _state.value = _state.value.copy(
-            signedIn = false,
-            busy = false,
-            lastError = "",
-            lastMessage = "Akun diputuskan di perangkat ini.",
-            browserWaiting = false,
-        )
+        updateState {
+            it.copy(
+                signedIn = false,
+                busy = false,
+                lastError = "",
+                lastMessage = "Akun diputuskan di perangkat ini.",
+                browserWaiting = false,
+            )
+        }
     }
 
-    private suspend fun syncWithToken(token: String) {
+    private suspend fun syncWithToken(token: String, allowRefreshRetry: Boolean = true) {
         if (_state.value.busy) return
-        _state.value = _state.value.copy(busy = true, lastError = "", lastMessage = "Menyinkronkan…")
+        if (!isSignedIn()) return
+        updateState { it.copy(busy = true, lastError = "", lastMessage = "Menyinkronkan…") }
         try {
             val outcome = withContext(Dispatchers.IO) { pullAndApply(token) }
+            if (!isSignedIn()) {
+                updateState { it.copy(busy = false) }
+                return
+            }
             val now = System.currentTimeMillis()
-            prefs.edit()
-                .putLong("lastSyncAt", now)
-                .putInt("bookCount", outcome.bookCount)
-                .putString("lastMessage", outcome.message)
-                .apply()
             if (outcome.lastDocId != null) {
                 prefs.edit().putString("lastAppliedDocId", outcome.lastDocId).apply()
             }
-            _state.value = _state.value.copy(
-                busy = false,
-                signedIn = true,
-                lastSyncAt = now,
-                lastMessage = outcome.message,
-                lastError = "",
-                bookCount = outcome.bookCount,
-            )
-        } catch (e: Throwable) {
-            val message = friendlyMessage(e)
-            _state.value = _state.value.copy(busy = false, lastError = message)
-            prefs.edit().putString("lastMessage", "").apply()
-            if (message.contains("Sesi Google habis")) {
-                prefs.edit().remove("token").putLong("tokenExpiresAt", 0L).apply()
+            updateState {
+                it.copy(
+                    busy = false,
+                    signedIn = true,
+                    lastSyncAt = now,
+                    lastMessage = outcome.message,
+                    lastError = "",
+                    bookCount = outcome.bookCount,
+                    browserWaiting = false,
+                )
             }
+        } catch (e: CancellationException) {
+            updateState { it.copy(busy = false) }
+            throw e
+        } catch (e: Throwable) {
+            if (!isSignedIn()) {
+                updateState { it.copy(busy = false) }
+                return
+            }
+            if (e is DriveHttpException && e.code == 401) {
+                clearToken()
+                if (allowRefreshRetry) {
+                    when (val refreshed = refreshAccessToken()) {
+                        is RefreshResult.Success -> {
+                            updateState { it.copy(busy = false) }
+                            syncWithToken(refreshed.token, allowRefreshRetry = false)
+                            return
+                        }
+                        is RefreshResult.Expired -> {
+                            markSessionExpired("Sesi Google habis, tekan Masuk ulang.")
+                            return
+                        }
+                        is RefreshResult.Failed -> {
+                            updateState { it.copy(busy = false, lastMessage = "", lastError = refreshed.message) }
+                            return
+                        }
+                    }
+                }
+                markSessionExpired(friendlyMessage(e))
+                return
+            }
+            val message = friendlyMessage(e)
+            updateState { it.copy(busy = false, lastMessage = "", lastError = message) }
         }
     }
 

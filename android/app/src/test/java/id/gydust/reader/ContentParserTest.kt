@@ -144,6 +144,51 @@ class ContentParserTest {
     }
 
     @Test
+    fun gydustBackupReadsLegacyWebDocsFormat() {
+        // Format web Gydust lama: bab ada di "docs", volume di array "volumes" terpisah,
+        // dan dokumen bertanda markdown=true masih berisi Markdown.
+        val raw = """
+            {
+              "schema": 1,
+              "books": [
+                {"id":"b1","title":"Buku Web Lama","author":"Penulis Web","color":"moss","tags":["fiksi"],"createdAt":10,"updatedAt":20},
+                {"id":"b2","title":"Buku Dihapus","createdAt":10,"updatedAt":20,"deletedAt":5}
+              ],
+              "volumes": [
+                {"id":"v2","bookId":"b1","title":"Bagian Dua","order":1},
+                {"id":"v1","bookId":"b1","title":"Bagian Satu","order":0}
+              ],
+              "docs": [
+                {"id":"d2","bookId":"b1","volumeId":"v2","title":"Bab Volume Dua","body":"# Judul Markdown\n\nIsi **tebal**","markdown":true,"order":1,"createdAt":1,"updatedAt":2},
+                {"id":"d1","bookId":"b1","volumeId":"v1","title":"Bab Volume Satu","body":"Isi volume satu","markdown":false,"order":1,"createdAt":1,"updatedAt":2},
+                {"id":"d0","bookId":"b1","title":"Bab Tanpa Volume","body":"Isi tanpa volume","order":0,"createdAt":1,"updatedAt":2},
+                {"id":"dx","bookId":"b1","title":"Bab Dihapus","body":"x","deletedAt":50,"order":0,"createdAt":1,"updatedAt":2},
+                {"id":"dz","bookId":"b2","title":"Bab Buku Dihapus","body":"x","order":0,"createdAt":1,"updatedAt":2}
+              ],
+              "settings": {"lastDocId":"d2","profile":{"penName":"Nama Pena"}}
+            }
+        """.trimIndent()
+        val data = parseGydustBackup(raw)
+        assertEquals(1, data.books.size)
+        assertEquals("Buku Web Lama", data.books[0].title)
+        assertEquals("Nama Pena", data.penName)
+        assertEquals("d2", data.lastDocId)
+        // Urutan volume mengikuti field order, lalu bab tanpa volume; bab dihapus dibuang.
+        assertEquals(listOf("d1", "d2", "d0"), data.chapters.map { it.id })
+        val html = gydustBookHtml(data.books[0], data.chapters, data.penName)
+        assertTrue(html.contains("cover-doc"))
+        assertTrue(html.contains("Penulis Web"))
+        assertTrue(html.contains("<strong>tebal</strong>"))
+        assertFalse("Heading markdown tidak boleh h1 agar tidak memecah bab", html.contains("<h1>Judul Markdown</h1>"))
+        val split = ChapterSplitter.split(html)
+        assertNotNull(split.cover)
+        assertEquals(
+            listOf("Bab Volume Satu", "Bab Volume Dua", "Bab Tanpa Volume"),
+            split.chapters.map { it.title },
+        )
+    }
+
+    @Test
     fun gydustBackupReadsVeryNewSchemaNumber() {
         val data = parseGydustBackup("""{"schema":99,"books":[],"chapters":[],"settings":{}}""")
         assertEquals(0, data.books.size)
