@@ -24,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -80,7 +81,11 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val json = Json { ignoreUnknownKeys = true }
     private var browserLoginJob: Job? = null
+<<<<<<< Updated upstream
     private val stateLock = Any()
+=======
+    @Volatile private var browserCallbackReceived = false
+>>>>>>> Stashed changes
 
     private val _state = MutableStateFlow(
         DriveSyncState(
@@ -141,7 +146,11 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
             .putString("token", token)
             .putLong("tokenExpiresAt", System.currentTimeMillis() + ttlMs)
             .apply()
+<<<<<<< Updated upstream
         updateState { it.copy(signedIn = true, browserWaiting = false, lastError = "") }
+=======
+        _state.update { it.copy(signedIn = true, lastError = "") }
+>>>>>>> Stashed changes
     }
 
     /** Token kedaluwarsa dan tidak bisa diperpanjang: sesi ditutup konsisten di StateFlow dan token. */
@@ -185,12 +194,22 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
             return RefreshResult.Failed(friendlyMessage(error))
         }
         val fresh = result.getOrNull()
+<<<<<<< Updated upstream
         if (fresh == null) {
             vault.clear()
             return RefreshResult.Expired
         }
         saveToken(fresh, ttlMs)
         return RefreshResult.Success(fresh)
+=======
+        if (fresh == null) vault.clear() else saveToken(fresh, ttlMs)
+        return fresh
+    }
+
+    private fun setStatus(message: String = _state.value.lastMessage, error: String = "", busy: Boolean = false) {
+        _state.update { it.copy(busy = busy, lastMessage = message, lastError = error) }
+        prefs.edit().putString("lastMessage", message).apply()
+>>>>>>> Stashed changes
     }
 
     /** Dipanggil setelah token dari Authorization API diterima. */
@@ -291,6 +310,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
      */
     fun signInWithBrowser() {
         if (browserLoginJob?.isActive == true) return
+<<<<<<< Updated upstream
         clearToken()
         updateState {
             it.copy(
@@ -301,6 +321,11 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                 lastMessage = "Membuka peramban untuk izin Google…",
             )
         }
+=======
+        browserCallbackReceived = false
+        _state.update { it.copy(browserWaiting = true, lastError = "") }
+        setStatus(message = "Membuka peramban untuk izin Google…")
+>>>>>>> Stashed changes
         val keepAlive = Intent(context, LoginService::class.java)
         browserLoginJob = scope.launch {
             try {
@@ -322,7 +347,10 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                                     throw BrowserOAuthException("Peramban tidak bisa dibuka. Pasang peramban lalu coba lagi.")
                                 }
                             },
-                            onCallback = { returnToApp() },
+                            onCallback = {
+                                browserCallbackReceived = true
+                                returnToApp()
+                            },
                             exchangeCode = { code ->
                                 updateState { it.copy(busy = false, lastMessage = "Menukar token Google…", lastError = "") }
                                 BrowserOAuth.exchange(
@@ -337,6 +365,7 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                         )
                     }
                 }
+<<<<<<< Updated upstream
                 acceptTokenAndSync(token, tokenTtlMs)
             } catch (e: CancellationException) {
                 updateState {
@@ -346,13 +375,25 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                         it.copy(browserWaiting = false, busy = false)
                     }
                 }
+=======
+                _state.update { it.copy(browserWaiting = false) }
+                acceptTokenAndSync(token, tokenTtlMs)
+            } catch (e: CancellationException) {
+                _state.update { it.copy(browserWaiting = false, busy = false) }
+                setStatus(message = "Login lewat peramban dibatalkan.", error = "")
+>>>>>>> Stashed changes
                 throw e
             } catch (e: Throwable) {
                 val msg = when (e) {
                     is BrowserOAuthException -> e.message ?: "Login lewat peramban gagal. Coba lagi."
                     else -> "Login lewat peramban gagal: ${e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName}"
                 }
+<<<<<<< Updated upstream
                 updateState { it.copy(browserWaiting = false, busy = false, lastMessage = "", lastError = msg) }
+=======
+                _state.update { it.copy(browserWaiting = false, busy = false) }
+                setStatus(error = msg)
+>>>>>>> Stashed changes
             } finally {
                 context.stopService(keepAlive)
             }
@@ -360,8 +401,15 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
     }
 
     fun cancelBrowserLogin() {
+        browserCallbackReceived = false
         browserLoginJob?.cancel()
         browserLoginJob = null
+    }
+
+    /** Batalkan login peramban bila pengguna kembali tanpa menyelesaikan izin. */
+    private fun cancelBrowserLoginIfAbandoned() {
+        if (browserLoginJob?.isActive != true) return
+        if (!browserCallbackReceived) cancelBrowserLogin()
     }
 
     var host: java.lang.ref.WeakReference<android.app.Activity>? = null
@@ -494,14 +542,23 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
     }
 
     fun disconnect() {
+<<<<<<< Updated upstream
         cancelBrowserLogin()
+=======
+        browserCallbackReceived = false
+>>>>>>> Stashed changes
         vault.clear()
         prefs.edit()
             .remove("token")
             .putLong("tokenExpiresAt", 0L)
             .remove("lastAppliedDocId")
             .apply()
+<<<<<<< Updated upstream
         updateState {
+=======
+        cancelBrowserLogin()
+        _state.update {
+>>>>>>> Stashed changes
             it.copy(
                 signedIn = false,
                 busy = false,
@@ -514,8 +571,12 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
 
     private suspend fun syncWithToken(token: String, allowRefreshRetry: Boolean = true) {
         if (_state.value.busy) return
+<<<<<<< Updated upstream
         if (!isSignedIn()) return
         updateState { it.copy(busy = true, lastError = "", lastMessage = "Menyinkronkan…") }
+=======
+        _state.update { it.copy(busy = true, lastError = "", lastMessage = "Menyinkronkan…") }
+>>>>>>> Stashed changes
         try {
             val outcome = withContext(Dispatchers.IO) { pullAndApply(token) }
             if (!isSignedIn()) {
@@ -526,7 +587,11 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
             if (outcome.lastDocId != null) {
                 prefs.edit().putString("lastAppliedDocId", outcome.lastDocId).apply()
             }
+<<<<<<< Updated upstream
             updateState {
+=======
+            _state.update {
+>>>>>>> Stashed changes
                 it.copy(
                     busy = false,
                     signedIn = true,
@@ -534,8 +599,19 @@ class DriveSync(private val context: Context, private val store: ReaderStore) {
                     lastMessage = outcome.message,
                     lastError = "",
                     bookCount = outcome.bookCount,
+<<<<<<< Updated upstream
                     browserWaiting = false,
                 )
+=======
+                )
+            }
+        } catch (e: Throwable) {
+            val message = friendlyMessage(e)
+            _state.update { it.copy(busy = false, lastError = message) }
+            prefs.edit().putString("lastMessage", "").apply()
+            if (message.contains("Sesi Google habis")) {
+                prefs.edit().remove("token").putLong("tokenExpiresAt", 0L).apply()
+>>>>>>> Stashed changes
             }
         } catch (e: CancellationException) {
             updateState { it.copy(busy = false) }

@@ -319,7 +319,7 @@ export function parseGydustBackup(rawText: string): GydustData {
     throw new DriveError('Berkas di Google Drive bukan backup Gydust yang valid.');
   }
   const root = asObject(parsed);
-  if (!Array.isArray(root.chapters) && !Array.isArray(root.books)) {
+  if (!Array.isArray(root.chapters) && !Array.isArray(root.books) && !Array.isArray(root.docs)) {
     throw new DriveError('Berkas di Google Drive bukan backup Gydust yang valid.');
   }
   // Terima backup dari versi Gydust yang lebih baru: schema boleh berapa pun selama >= 1.
@@ -349,7 +349,10 @@ export function parseGydustBackup(rawText: string): GydustData {
       };
     });
   const bookIds = new Set(books.map((b) => b.id));
-  const allChapters = asArray(root.chapters)
+  // Cadangan web lama menyimpan bab di `docs`; pakai sebagai cadangan bila `chapters` kosong.
+  const rawChapters =
+    Array.isArray(root.chapters) && root.chapters.length > 0 ? root.chapters : asArray(root.docs);
+  const allChapters = rawChapters
     .map(asObject)
     .filter((c) => asString(c.id).trim() !== '' && bookIds.has(asString(c.bookId)) && asNumber(c.deletedAt) <= 0)
     .map((c) => ({

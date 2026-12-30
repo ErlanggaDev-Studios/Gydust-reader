@@ -39,6 +39,16 @@ export default function App() {
     [reloadBooks],
   );
 
+  // Sinkronkan buku yang sedang dibuka dengan data terbaru dari daftar buku.
+  useEffect(() => {
+    if (view.name !== 'reader') return;
+    const latest = books.find((book) => book.id === view.book.id);
+    if (latest && latest !== view.book) setView({ name: 'reader', book: latest });
+  }, [books, view]);
+
+  const activeBook =
+    view.name === 'reader' ? books.find((book) => book.id === view.book.id) ?? view.book : null;
+
   useEffect(() => {
     let alive = true;
     listBooks()
@@ -175,10 +185,10 @@ export default function App() {
       )}
 
       <div className="shell-main">
-        {view.name === 'reader' ? (
+        {view.name === 'reader' && activeBook ? (
           <Reader
-            key={view.book.id}
-            book={view.book}
+            key={activeBook.id}
+            book={activeBook}
             settings={settings}
             onSettings={updateSettings}
             onBack={() => setView({ name: 'library' })}
