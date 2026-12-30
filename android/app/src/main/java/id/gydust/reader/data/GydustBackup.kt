@@ -67,11 +67,7 @@ data class GydustBackupDto(
     val books: List<GydustBookDto> = emptyList(),
     val volumes: List<GydustVolumeDto> = emptyList(),
     val chapters: List<GydustChapterDto> = emptyList(),
-<<<<<<< Updated upstream
     /** Cadangan web lama menyimpan bab di array "docs", bukan "chapters". */
-=======
-    // Cadangan web lama menyimpan bab di `docs`.
->>>>>>> Stashed changes
     val docs: List<GydustChapterDto> = emptyList(),
     val settings: GydustSettingsDto = GydustSettingsDto(),
     val readerLastDocId: String? = null,
@@ -136,16 +132,9 @@ fun parseGydustBackup(raw: String): GydustData {
             }
         }
     val bookIds = books.map { it.id }.toSet()
-<<<<<<< Updated upstream
     val sourceChapters = if (legacyWeb) dto.docs else dto.chapters
     val allChapters = sourceChapters
         .filter { it.id.isNotBlank() && it.bookId in bookIds && (it.deletedAt == null || it.deletedAt <= 0) }
-=======
-    // Cadangan web lama menyimpan bab di `docs`; pakai sebagai cadangan bila `chapters` kosong.
-    val rawChapters = dto.chapters.ifEmpty { dto.docs }
-    val allChapters = rawChapters
-        .filter { it.id.isNotBlank() && it.bookId in bookIds && it.deletedAt == null }
->>>>>>> Stashed changes
     val byOrder = compareBy<GydustChapterDto> { it.order }.thenBy { it.createdAt }
     val chapters = buildList {
         for (book in books) {

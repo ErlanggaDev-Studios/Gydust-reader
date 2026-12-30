@@ -188,7 +188,6 @@ fun ReaderScreen(
         }
     }
 
-<<<<<<< Updated upstream
     LaunchedEffect(book.id, book.revision) {
         val hasLoadedContent = flowContent != null || epubDoc != null || pdfPageCount > 0
         val refresh = hasLoadedContent
@@ -207,15 +206,6 @@ fun ReaderScreen(
             saver.flush()
             error = null
         }
-=======
-    LaunchedEffect(book.id, book.fileName, book.size, book.addedAt, book.format) {
-        loading = true
-        error = null
-        flowContent = null
-        epubDoc = null
-        pdfPageCount = 0
-        pdfBitmap = null
->>>>>>> Stashed changes
         try {
             when {
                 isEpub -> {
